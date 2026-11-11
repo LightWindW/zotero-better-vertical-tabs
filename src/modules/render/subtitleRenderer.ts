@@ -31,7 +31,7 @@ export interface SubtitleRowContext {
  * 笔记行不受自定义组合影响——固定只保留 lastRead（即使 pref 里没有它），
  * 其余字段即使有值也不渲染。
  */
-export function resolveSubtitleParts(
+function resolveSubtitleParts(
   ctx: SubtitleRowContext,
 ): Array<{ field: SubtitleFieldId; text: string }> {
   if (ctx.isNote) {

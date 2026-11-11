@@ -61,10 +61,6 @@ class UpdateFailure extends Error {
 
 let updating = false;
 
-export function isUpdateInProgress(): boolean {
-  return updating;
-}
-
 export async function installLatestRelease(
   progress: UpdateProgress = {},
 ): Promise<void> {
@@ -142,20 +138,28 @@ async function installXpi(bytes: Uint8Array): Promise<void> {
 
   const xpiFile = Zotero.getTempDirectory();
   xpiFile.append(`better-vertical-tabs-update-${Date.now()}.xpi`);
-  await IOUtils.write(xpiFile.path, bytes);
+  try {
+    await IOUtils.write(xpiFile.path, bytes);
 
-  const install = await module.AddonManager.getInstallForFile(
-    xpiFile,
-    "application/x-xpinstall",
-  );
-  if (!install) throw new UpdateFailure("install-failed");
+    const install = await module.AddonManager.getInstallForFile(
+      xpiFile,
+      "application/x-xpinstall",
+    );
+    if (!install) throw new UpdateFailure("install-failed");
 
-  await new Promise<void>((resolve, reject) => {
-    install.addListener({
-      onInstallEnded: () => resolve(),
-      onInstallFailed: () => reject(new UpdateFailure("install-failed")),
-      onDownloadFailed: () => reject(new UpdateFailure("download-failed")),
+    await new Promise<void>((resolve, reject) => {
+      install.addListener({
+        onInstallEnded: () => resolve(),
+        onInstallFailed: () => reject(new UpdateFailure("install-failed")),
+        onDownloadFailed: () => reject(new UpdateFailure("download-failed")),
+      });
+      install.install();
     });
-    install.install();
-  });
+  } finally {
+    // The temp xpi is only needed until AddonManager has consumed it. Remove it
+    // on success, failure and throw alike, otherwise every update attempt (and
+    // every retry) leaves a full xpi behind in the temp directory. The remove
+    // failure is ignored on purpose and must not mask the original error.
+    await IOUtils.remove(xpiFile.path).catch(() => {});
+  }
 }

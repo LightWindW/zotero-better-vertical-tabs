@@ -22,25 +22,16 @@
  * drop always lands where the green bar showed.
  */
 
-import {
-  applyDropPreview,
-  clearDropPreview,
-  clearItemShiftPreview,
-  isSameGapPreviewAnchor,
-  isSameRowPreviewAnchor,
-  setGapPreviewAnchor,
-  setRowPreviewAnchor,
-} from "./dropPreview";
+import { clearDropPreview, clearItemShiftPreview } from "./dropPreview";
 import { applyCategoryPreview } from "./categoryPreview";
-import {
-  clearAllItemDropIndicators,
-  setEmptyDropZoneIndicator,
-  setItemDropIndicator,
-  setTopGapIndicator,
-} from "./dropZoneIndicator";
-import { getPlaceholderHeight } from "./dragRowMetrics";
+import { clearAllItemDropIndicators } from "./dropZoneIndicator";
 import { clearAllDropVisuals } from "./dropTarget";
 import { isNewCategoryZonePointer } from "./newCategoryDrop";
+import {
+  applyItemCategoryPreview,
+  applyItemGapPreview,
+  applyItemRowPreview,
+} from "./itemPreview";
 import {
   computeDropZoneInsertIndex,
   getContainerVisibleItems,
@@ -150,133 +141,6 @@ export function computeExternalInsertTarget(
   return null;
 }
 
-/** Row branch: hover over an item row — shift rows below, center the bar. */
-function applyRowPreview(
-  doc: Document,
-  row: HTMLElement,
-  clientY: number,
-): void {
-  const container = (row.closest(".vertical-tabs-items") ||
-    row.closest(".vertical-tabs-drop-zone")) as HTMLElement | null;
-  if (!container) return;
-  const rect = row.getBoundingClientRect();
-  const before = clientY < rect.top + rect.height / 2;
-
-  // Early-exit: the preview for exactly this (row, before) is already applied.
-  if (isSameRowPreviewAnchor(doc, row, before)) return;
-  setRowPreviewAnchor(doc, row, before);
-
-  const wrapper = (row.closest(".vertical-tabs-category") ||
-    row.closest(".vertical-tabs-drop-zone")) as HTMLElement | null;
-  if (wrapper) {
-    applyCategoryPreview(doc, wrapper);
-    setWrapperDragOver(wrapper, doc);
-  }
-
-  const shiftHeight = applyDropPreview(doc, {
-    type: "item",
-    container,
-    targetRow: row,
-    before,
-    draggedTabId: NO_DRAGGED_TAB_ID,
-  });
-
-  // The green bar is attached to the element above the gap (or the container
-  // top edge) so it stays put while items below animate downward.
-  clearAllItemDropIndicators(doc);
-  const visibleItems = getContainerVisibleItems(container);
-  const rowIndex = visibleItems.indexOf(row);
-  if (before) {
-    if (rowIndex <= 0) {
-      setTopGapIndicator(container, shiftHeight);
-    } else {
-      setItemDropIndicator(visibleItems[rowIndex - 1], false, shiftHeight);
-    }
-  } else {
-    setItemDropIndicator(row, false, shiftHeight);
-  }
-}
-
-/**
- * Gap branch shared by the items container and the uncategorized drop-zone:
- * the cursor is between rows (or below the last one) with the container
- * itself as the event target.
- */
-function applyGapPreview(
-  doc: Document,
-  container: HTMLElement,
-  clientY: number,
-): void {
-  const insertIndex = computeDropZoneInsertIndex(container, clientY);
-  // Early-exit: the preview for exactly this gap position is already applied.
-  if (isSameGapPreviewAnchor(doc, container, insertIndex)) return;
-
-  const visibleItems = getContainerVisibleItems(container);
-  if (visibleItems.length === 0) {
-    clearItemShiftPreview(doc);
-    clearAllItemDropIndicators(doc);
-    if (container.classList.contains("vertical-tabs-drop-zone")) {
-      setEmptyDropZoneIndicator(
-        container,
-        getPlaceholderHeight(doc, container),
-      );
-    } else {
-      setTopGapIndicator(container, getPlaceholderHeight(doc, container));
-    }
-  } else if (insertIndex >= visibleItems.length) {
-    // Append-to-end: no item shift, bar centered below the last item.
-    clearItemShiftPreview(doc);
-    const lastItem = visibleItems[visibleItems.length - 1];
-    clearAllItemDropIndicators(doc);
-    setItemDropIndicator(lastItem, false, getPlaceholderHeight(doc, container));
-  } else {
-    const targetRow = visibleItems[insertIndex];
-    const shiftHeight = applyDropPreview(doc, {
-      type: "item",
-      container,
-      targetRow,
-      before: true,
-      draggedTabId: NO_DRAGGED_TAB_ID,
-    });
-    clearAllItemDropIndicators(doc);
-    if (insertIndex === 0) {
-      setTopGapIndicator(container, shiftHeight);
-    } else {
-      setItemDropIndicator(visibleItems[insertIndex - 1], false, shiftHeight);
-    }
-  }
-  setGapPreviewAnchor(doc, container, insertIndex);
-}
-
-/**
- * Category header / empty wrapper area branch: shift all rows down (the gap
- * opens directly under the header) and center the green bar in it. The
- * container height animation preview-expands even a collapsed category.
- */
-function applyCategoryHeaderPreview(doc: Document, wrapper: HTMLElement): void {
-  setWrapperDragOver(wrapper, doc);
-  // Early-exit: the whole-category preview only changes on enter/leave.
-  if (isSameGapPreviewAnchor(doc, wrapper, 0)) return;
-
-  applyCategoryPreview(doc, wrapper);
-  const shiftHeight = applyDropPreview(doc, {
-    type: "category",
-    categoryWrapper: wrapper,
-    draggedTabId: NO_DRAGGED_TAB_ID,
-  });
-
-  // Explicit first-gap bar, vertically centered in the blank that just opened
-  // under the header (empty category: center in the virtual first slot).
-  clearAllItemDropIndicators(doc);
-  const itemsContainer = wrapper.querySelector(
-    ":scope > .vertical-tabs-items",
-  ) as HTMLElement | null;
-  if (itemsContainer) {
-    setTopGapIndicator(itemsContainer, shiftHeight);
-  }
-  setGapPreviewAnchor(doc, wrapper, 0);
-}
-
 /**
  * Apply the internal-style drag-over preview for an external library drag.
  * Called from mainPaneDrop's sidebar-level dragover listener; e.target is the
@@ -293,7 +157,7 @@ export function applyExternalDropPreview(doc: Document, e: DragEvent): void {
 
   const row = el.closest(".vertical-tabs-item") as HTMLElement | null;
   if (row?.dataset.tabId) {
-    applyRowPreview(doc, row, e.clientY);
+    applyItemRowPreview(doc, row, e, { draggedTabId: NO_DRAGGED_TAB_ID });
     return;
   }
 
@@ -308,7 +172,10 @@ export function applyExternalDropPreview(doc: Document, e: DragEvent): void {
       applyCategoryPreview(doc, wrapper);
       setWrapperDragOver(wrapper, doc);
     }
-    applyGapPreview(doc, itemsContainer, e.clientY);
+    applyItemGapPreview(doc, itemsContainer, e, {
+      draggedTabId: NO_DRAGGED_TAB_ID,
+      emptyIndicator: "top-gap",
+    });
     return;
   }
 
@@ -316,13 +183,18 @@ export function applyExternalDropPreview(doc: Document, e: DragEvent): void {
   if (dropZone) {
     applyCategoryPreview(doc, dropZone);
     setWrapperDragOver(dropZone, doc);
-    applyGapPreview(doc, dropZone, e.clientY);
+    applyItemGapPreview(doc, dropZone, e, {
+      draggedTabId: NO_DRAGGED_TAB_ID,
+      emptyIndicator: "drop-zone",
+    });
     return;
   }
 
   const wrapper = el.closest(".vertical-tabs-category") as HTMLElement | null;
   if (wrapper?.dataset.categoryId) {
-    applyCategoryHeaderPreview(doc, wrapper);
+    applyItemCategoryPreview(doc, wrapper, e, {
+      draggedTabId: NO_DRAGGED_TAB_ID,
+    });
     return;
   }
 

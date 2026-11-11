@@ -3,6 +3,7 @@ import { registerPrefsScripts } from "./modules/preferenceScript";
 import { createZToolkit } from "./utils/ztoolkit";
 
 import { destroyVerticalTabs, initVerticalTabs } from "./modules/core";
+import { migrateLegacyPluginPrefs } from "./modules/core/prefMigration";
 import { restorePaneAfterReload } from "./modules/update/keepPane";
 
 async function onStartup() {
@@ -13,6 +14,11 @@ async function onStartup() {
   ]);
 
   initLocale();
+
+  // Older builds wrote tabHeight/pinned/width/categoryColors to the wrong
+  // (double-prefixed) pref branch. Move those values to the real branch before
+  // any sidebar/preferences code reads them.
+  migrateLegacyPluginPrefs();
 
   // 如果是「一键更新」触发的热重载，把首选项窗口拉回本插件面板（须在 register 前）。
   restorePaneAfterReload();

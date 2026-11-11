@@ -114,10 +114,3 @@ export function clearAllItemDropIndicators(doc: Document): void {
   }
   active.clear();
 }
-
-/**
- * @deprecated Use `clearAllItemDropIndicators` instead.
- */
-export function clearAllDropZoneItemIndicators(doc: Document): void {
-  clearAllItemDropIndicators(doc);
-}

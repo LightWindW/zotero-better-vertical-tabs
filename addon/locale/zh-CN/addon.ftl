@@ -96,8 +96,6 @@ vertical-tabs-remove-from-category = 从分类移除
 vertical-tabs-authors = 作者
 vertical-tabs-year = 年份
 vertical-tabs-journal = 期刊
-vertical-tabs-tags = 标签
-vertical-tabs-thumbnail-error = 缩略图加载失败
 
 # 垂直便签页 — 搜索/按钮/菜单
 vertical-tabs-search-placeholder = 搜索

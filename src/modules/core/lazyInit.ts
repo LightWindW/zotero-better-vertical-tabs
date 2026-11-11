@@ -19,9 +19,6 @@ import {
   destroySidebar,
   setSidebarVisibility,
   renderSidebarMode,
-  expandFloatingSidebar,
-  collapseFloatingSidebar,
-  isPinned,
   isPinToggleHandled,
   isModeSwitchHandled,
   applyCollapsedStripPresentation,
@@ -60,6 +57,7 @@ import {
 } from "../drag/newCategoryDrop";
 import { destroyCategoryDragSource } from "../drag/categoryDragSource";
 import { destroyCategoryGapPreview } from "../drag/categoryGapPreview";
+import { destroyCategoryRelease } from "../drag/categoryRelease";
 import { destroyPreviewState } from "../drag/dropPreview";
 import { destroyCategoryPreviewState } from "../drag/categoryPreview";
 import {
@@ -76,6 +74,10 @@ import {
   destroyFeaturesBadge,
   initFeaturesBadge,
 } from "../features/featuresBadge";
+import { closeHelpDialog } from "../save/helpDialog";
+import { closeImportDialog } from "../save/importCategoryDialog";
+import { closeFeaturesDialog } from "../features/featuresDialog";
+import { destroyToasts } from "../ui/toast";
 
 function vtLog(msg: string): void {
   Zotero.logError(new Error("[BVT] " + msg));
@@ -95,6 +97,13 @@ let _compactStripObserverID: symbol | null = null;
 interface WindowState {
   initialized: boolean;
   visible: boolean;
+  /**
+   * Startup session-restore retry timers for THIS window. Tracked so
+   * destroyVerticalTabs() can cancel them (they touch win.document), and kept
+   * per-window so destroying one main window never cancels another window's
+   * pending retries.
+   */
+  startupTimers?: Array<ReturnType<typeof setTimeout>>;
 }
 
 function getWindowState(win: Window): WindowState {
@@ -192,6 +201,7 @@ export async function initVerticalTabs(
           }
         }
       },
+      true,
     );
   }
 
@@ -206,6 +216,7 @@ export async function initVerticalTabs(
           dispatchVtEvent(w.document, "vertical-tabs:data-changed");
         }
       },
+      true,
     );
   }
 
@@ -233,6 +244,7 @@ export async function initVerticalTabs(
           }
         }
       },
+      true,
     );
   }
 
@@ -287,26 +299,6 @@ export async function initVerticalTabs(
     );
   }
 
-  // Bind collapse / expand events on the document
-  win.document.addEventListener("vertical-tabs:collapse", () => {
-    if (isPinned()) {
-      // In pinned mode, collapse is not used; treat as hide for compatibility
-      destroySidebar(win.document);
-      state.visible = false;
-    } else {
-      collapseFloatingSidebar(win.document);
-    }
-  });
-
-  win.document.addEventListener("vertical-tabs:expand", () => {
-    if (isPinned()) {
-      setSidebarVisibility(win.document, true);
-      state.visible = true;
-    } else {
-      expandFloatingSidebar(win.document);
-    }
-  });
-
   // Scan existing tabs (immediate attempt — clears and re-scans)
   await refreshOpenedPDFs();
   // Restore categories/order right away so the initial VT render already shows
@@ -321,33 +313,39 @@ export async function initVerticalTabs(
   // category slots by itemId throughout the restore window, even when the
   // number of tabs has not changed (tab metadata may hydrate after discovery).
   const RETRY_DELAYS = [1000, 2500, 5000, 10000, 15000];
+  // Keep the timer handles so destroyVerticalTabs() can cancel this window's
+  // pending retries instead of letting them run against a destroyed document.
+  const startupTimers: Array<ReturnType<typeof setTimeout>> = [];
+  state.startupTimers = startupTimers;
   RETRY_DELAYS.forEach((delay, index) => {
-    setTimeout(async () => {
-      // scanOpenedTabs is asynchronous: Zotero may still be constructing the
-      // reader/tab info when the retry fires. Wait for it before restoring
-      // categories or marking startup complete, otherwise the late tabs are
-      // classified as newly opened and lose their stored read time.
-      loadStartupReadTimeCandidates(getData());
-      await scanOpenedTabs();
-      applyLastReadTimesToOpenedPDFs();
-      // Retry unconditionally. A stable tab count does not mean the tabId ↔
-      // itemId mapping is ready, and matching lets categories survive a
-      // window close/reopen that assigns fresh tab IDs.
-      restoreCategoriesAtStartup(win.document);
-      loadLastReadTimes(getData().lastReadTimes);
-      applyLastReadTimesToOpenedPDFs();
-      dispatchVtEvent(win.document, "vertical-tabs:pdfs-changed");
-
-      if (index === RETRY_DELAYS.length - 1) {
-        // Once session restore is likely complete, do a final restore and mark
-        // all subsequently opened tabs as "new" so they are never auto-restored.
+    startupTimers.push(
+      setTimeout(async () => {
+        // scanOpenedTabs is asynchronous: Zotero may still be constructing the
+        // reader/tab info when the retry fires. Wait for it before restoring
+        // categories or marking startup complete, otherwise the late tabs are
+        // classified as newly opened and lose their stored read time.
+        loadStartupReadTimeCandidates(getData());
+        await scanOpenedTabs();
+        applyLastReadTimesToOpenedPDFs();
+        // Retry unconditionally. A stable tab count does not mean the tabId ↔
+        // itemId mapping is ready, and matching lets categories survive a
+        // window close/reopen that assigns fresh tab IDs.
         restoreCategoriesAtStartup(win.document);
         loadLastReadTimes(getData().lastReadTimes);
         applyLastReadTimesToOpenedPDFs();
-        markStartupRestoreDone();
-        cleanupStaleTabIds(win.document);
-      }
-    }, delay);
+        dispatchVtEvent(win.document, "vertical-tabs:pdfs-changed");
+
+        if (index === RETRY_DELAYS.length - 1) {
+          // Once session restore is likely complete, do a final restore and mark
+          // all subsequently opened tabs as "new" so they are never auto-restored.
+          restoreCategoriesAtStartup(win.document);
+          loadLastReadTimes(getData().lastReadTimes);
+          applyLastReadTimesToOpenedPDFs();
+          markStartupRestoreDone();
+          cleanupStaleTabIds(win.document);
+        }
+      }, delay),
+    );
   });
 
   // Start auto-close timer if enabled
@@ -393,6 +391,15 @@ export function destroyVerticalTabs(win: Window): void {
   destroyUpdateBadge(win.document);
   destroyFeaturesBadge(win.document);
 
+  // Close plugin-owned overlays and toasts for this window before the sidebar
+  // teardown: they hold window DOM plus document-level listeners (Esc /
+  // outside-click / inline rename) and, in the toast case, pending timers.
+  // Their close functions are idempotent and no-op when nothing is open.
+  closeHelpDialog(win.document);
+  closeImportDialog(win.document);
+  closeFeaturesDialog(win.document);
+  destroyToasts(win.document);
+
   unsubscribeFromRenderEvents(win.document);
   destroyHoverCard(win.document);
   destroyCategoryHoverCard(win.document);
@@ -403,12 +410,30 @@ export function destroyVerticalTabs(win: Window): void {
   destroyNewCategoryDrop(win.document);
   destroyCategoryDragSource(win.document);
   destroyCategoryGapPreview(win.document);
+  destroyCategoryRelease(win.document);
   destroySelectionEvents(win.document);
   destroyTabSelection(win.document);
   destroyMultiDrag(win.document);
   destroyPreviewState(win.document);
   destroyCategoryPreviewState(win.document);
   stopTracking();
+
+  // Cancel this window's startup restore retries: they touch win.document and
+  // must not fire after the window is destroyed.
+  if (state.startupTimers) {
+    for (const timer of state.startupTimers) clearTimeout(timer);
+    state.startupTimers = undefined;
+  }
+
+  // Mark this window destroyed BEFORE computing `remaining`. During window
+  // unload / plugin shutdown the closing window is still listed by
+  // Zotero.getMainWindows(), so computing `remaining` first made it count
+  // itself and the unregister block below was unreachable — the 7 pref
+  // observers were never unregistered. With the flag cleared first, the LAST
+  // window to be destroyed sees an empty list and unregisters them; while any
+  // other initialized window remains, the observers are kept on purpose.
+  state.initialized = false;
+  state.visible = false;
 
   // Unregister prefs observers if no windows remain
   const remaining = Zotero.getMainWindows().filter(
@@ -444,7 +469,4 @@ export function destroyVerticalTabs(win: Window): void {
       _compactStripObserverID = null;
     }
   }
-
-  state.initialized = false;
-  state.visible = false;
 }

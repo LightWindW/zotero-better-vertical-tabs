@@ -8,47 +8,32 @@
  * expands (height 0 -> natural) and fades in with a stagger — the "徐徐展开"
  * cascade — while the content below slides down smoothly.
  *
- * Mirrors the mark/consume pattern of render/categoryEntrance.ts.
+ * The mark/consume machinery lives in ./oneShotMark.ts.
  */
 
+import { findRowsByTabIds } from "../drag/findRowsByTabIds";
 import { measureRowGeometry } from "./boxMeasure";
+import { createDocMark } from "./oneShotMark";
 
-const RELEASE_KEY = "__vtMultiTabRelease";
-const STALE_TIMEOUT_KEY = "__vtMultiTabReleaseStaleTimeout";
-const STALE_TIMEOUT_MS = 2000;
 const FIRST_FADE_MS = 200;
 const ROW_ANIMATION_MS = 250;
 const STAGGER_MS = 70;
-export const MULTI_RELEASE_CLASS = "vt-multi-release";
+const MULTI_RELEASE_CLASS = "vt-multi-release";
 
-function clearStaleTimeout(doc: Document): void {
-  const win = doc.defaultView;
-  const existing = (doc as any)[STALE_TIMEOUT_KEY] as number | undefined;
-  if (existing !== undefined && win) {
-    win.clearTimeout(existing);
-  }
-  delete (doc as any)[STALE_TIMEOUT_KEY];
-}
+const releaseMark = createDocMark<string[]>({
+  key: "__vtMultiTabRelease",
+  staleMs: 2000,
+});
 
 /** Mark the ordered tabIds whose rows should cascade on the next re-render. */
 export function markMultiTabRelease(doc: Document, tabIds: string[]): void {
   if (!tabIds.length) return;
-  clearStaleTimeout(doc);
-  (doc as any)[RELEASE_KEY] = tabIds;
-  const win = doc.defaultView;
-  if (win) {
-    (doc as any)[STALE_TIMEOUT_KEY] = win.setTimeout(() => {
-      delete (doc as any)[RELEASE_KEY];
-      delete (doc as any)[STALE_TIMEOUT_KEY];
-    }, STALE_TIMEOUT_MS);
-  }
+  releaseMark.mark(doc, tabIds);
 }
 
 /** Take the pending cascade tabIds (once). */
 export function consumeMultiTabRelease(doc: Document): string[] | null {
-  const ids = (doc as any)[RELEASE_KEY] as string[] | undefined;
-  delete (doc as any)[RELEASE_KEY];
-  clearStaleTimeout(doc);
+  const ids = releaseMark.consume(doc);
   return ids && ids.length ? ids : null;
 }
 
@@ -61,14 +46,7 @@ export function playMultiTabRelease(
   container: Element,
   tabIds: string[],
 ): void {
-  const rows = tabIds
-    .map(
-      (id) =>
-        container.querySelector(
-          `.vertical-tabs-item[data-tab-id="${CSS.escape(id)}"]`,
-        ) as HTMLElement | null,
-    )
-    .filter((r): r is HTMLElement => !!r);
+  const rows = findRowsByTabIds(container, tabIds);
   if (!rows.length) return;
   const win = doc.defaultView;
 

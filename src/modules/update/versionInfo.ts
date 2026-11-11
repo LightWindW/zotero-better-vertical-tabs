@@ -12,17 +12,20 @@
 import { version as PLUGIN_VERSION } from "../../../package.json";
 import { dispatchVtEvent } from "../core/events";
 import { getPref, setPref } from "../../utils/prefs";
+import { compareVersion, normalizeVersion } from "../utils/version";
+import {
+  GITHUB_API_BASE,
+  GITHUB_RELEASES_PAGE,
+  fetchGithubJson,
+} from "../remote/githubRemote";
 
-const REPO = "LightWindW/zotero-better-vertical-tabs";
-const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
-const RELEASES_PAGE = `https://github.com/${REPO}/releases`;
+const LATEST_RELEASE_API = `${GITHUB_API_BASE}/releases/latest`;
+const RELEASES_PAGE = GITHUB_RELEASES_PAGE;
 
-/** 自动检查的最小间隔（24h）。 */
-export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-/** 同上，以分钟为单位存进 pref（int pref 只有 32 位，毫秒时间戳会被截断）。 */
+/** 自动检查的最小间隔（24h），以分钟存 pref。 */
 const CHECK_INTERVAL_MINUTES = 24 * 60;
 /** 启动后延迟检查的时间，避开 Zotero 起动高峰。 */
-export const STARTUP_CHECK_DELAY_MS = 5000;
+const STARTUP_CHECK_DELAY_MS = 5000;
 
 export const UPDATE_STATE_EVENT = "vertical-tabs:update-state-changed";
 
@@ -42,22 +45,9 @@ export interface VersionStatus {
 
 export { PLUGIN_VERSION, RELEASES_PAGE };
 
-function normalizeVersion(raw: string): string {
-  return raw.trim().replace(/^v/i, "");
-}
-
-/** 比较两个版本号；非法版本返回 null。 */
-function compareVersions(latest: string): number | null {
-  try {
-    return Zotero.Utilities.semverCompare(latest, PLUGIN_VERSION);
-  } catch {
-    return null;
-  }
-}
-
 function deriveState(latestVersion: string): VersionState {
   if (!latestVersion) return "idle";
-  const result = compareVersions(latestVersion);
+  const result = compareVersion(latestVersion, PLUGIN_VERSION);
   if (result === null) return "idle";
   return result > 0 ? "outdated" : "latest";
 }
@@ -142,21 +132,15 @@ export function scheduleStartupUpdateCheck(): void {
 }
 
 async function requestLatestRelease(): Promise<VersionStatus> {
-  const xhr = await Zotero.HTTP.request("GET", LATEST_RELEASE_API, {
-    responseType: "json",
-    timeout: 10000,
-    noCache: true,
-    headers: { Accept: "application/vnd.github+json" },
-  });
-  const data = xhr.response as {
+  const data = await fetchGithubJson<{
     tag_name?: unknown;
     html_url?: unknown;
     assets?: unknown;
-  } | null;
+  } | null>(LATEST_RELEASE_API);
   const tag =
     typeof data?.tag_name === "string" ? normalizeVersion(data.tag_name) : "";
   if (!tag) throw new Error("GitHub release has no valid tag_name");
-  const comparison = compareVersions(tag);
+  const comparison = compareVersion(tag, PLUGIN_VERSION);
   if (comparison === null) throw new Error(`Invalid release version: ${tag}`);
 
   const checkedAt = Date.now();

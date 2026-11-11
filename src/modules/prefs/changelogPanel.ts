@@ -58,11 +58,19 @@ export function createChangelogPanel(
   const { doc, win, l10n, onClose } = options;
   let panel: HTMLElement | null = null;
   let detach: (() => void) | null = null;
+  /**
+   * Live DOM refs of the open panel; nulled on close/destroy so a late remote
+   * response cannot re-render (or retain) a removed subtree.
+   */
+  let parts: BuiltPanel | null = null;
 
   const close = (): void => {
     const node = panel;
     if (!node) return;
     panel = null;
+    parts = null;
+    // Belt and braces: also invalidate the in-flight remote refresh by token.
+    latestPanelToken += 1;
     detach?.();
     detach = null;
     animatePopupClose(node);
@@ -71,33 +79,44 @@ export function createChangelogPanel(
 
   const open = (anchor: HTMLElement): void => {
     if (panel) return;
-    const node = buildPanel(doc, l10n, close);
+    const built = buildPanel(doc, l10n, close);
     const root = doc.documentElement;
     if (!root) return;
-    root.appendChild(node);
-    panel = node;
-    positionPanel(node, anchor);
-    animatePopupOpen(node, "top right");
-    detach = attachDismiss(node, anchor, win, close);
+    root.appendChild(built.panel);
+    panel = built.panel;
+    parts = built;
+    positionPanel(built.panel, anchor);
+    animatePopupOpen(built.panel, "top right");
+    detach = attachDismiss(built.panel, anchor, win, close);
+    void refreshVersionsFromRemote(doc, l10n, () => parts, built.panelToken);
   };
 
   const destroy = (): void => {
     detach?.();
     detach = null;
-    if (panel) {
-      panel.remove();
-      panel = null;
-    }
+    const node = panel;
+    panel = null;
+    parts = null;
+    latestPanelToken += 1;
+    if (node) node.remove();
   };
 
   return { open, close, destroy };
+}
+
+/** DOM refs of the open panel; the async remote refresh writes through them. */
+interface BuiltPanel {
+  panel: HTMLElement;
+  body: HTMLElement;
+  remoteHint: HTMLElement;
+  panelToken: number;
 }
 
 function buildPanel(
   doc: Document,
   l10n: PrefsL10n,
   requestClose: () => void,
-): HTMLElement {
+): BuiltPanel {
   const panelToken = ++latestPanelToken;
   const panel = createPrefsElement(doc, "div", "vt-prefs-changelog-panel");
   panel.setAttribute("role", "dialog");
@@ -163,9 +182,7 @@ function buildPanel(
     });
   }
 
-  void refreshVersionsFromRemote(doc, l10n, body, remoteHint, panelToken);
-
-  return panel;
+  return { panel, body, remoteHint, panelToken };
 }
 
 /** 版本列表整块渲染：清掉旧版本/空态节点，保留 body 顶部的远程提示。 */
@@ -198,26 +215,30 @@ function renderVersions(
 
 /**
  * 异步拉远程数据并整块替换版本列表。关闭/重开面板后，旧请求的结果直接丢弃
- * （面板已断开，或已有更新的 panel token），避免写进已销毁的 DOM。
+ * （面板已关闭时 `parts` 被置空，或已有更新的 panel token），避免写进已销毁的
+ * DOM，也不让请求期间的闭包一直持有被移除的子树。
  */
 async function refreshVersionsFromRemote(
   doc: Document,
   l10n: PrefsL10n,
-  body: HTMLElement,
-  remoteHint: HTMLElement,
+  getParts: () => BuiltPanel | null,
   panelToken: number,
 ): Promise<void> {
   let versions: ChangelogVersion[];
   try {
     versions = await loadRemoteChangelog();
   } catch {
-    if (panelToken !== latestPanelToken || !remoteHint.isConnected) return;
-    remoteHint.textContent = l10n.get("pref-changelog-offline");
+    if (panelToken !== latestPanelToken) return;
+    const live = getParts();
+    if (!live || !live.remoteHint.isConnected) return;
+    live.remoteHint.textContent = l10n.get("pref-changelog-offline");
     return;
   }
-  if (panelToken !== latestPanelToken || !body.isConnected) return;
-  renderVersions(doc, l10n, body, versions);
-  remoteHint.hidden = true;
+  if (panelToken !== latestPanelToken) return;
+  const live = getParts();
+  if (!live || !live.body.isConnected) return;
+  renderVersions(doc, l10n, live.body, versions);
+  live.remoteHint.hidden = true;
 }
 
 function buildVersionSection(

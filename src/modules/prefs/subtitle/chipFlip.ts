@@ -34,15 +34,15 @@ export const CHIP_AWAITING_CLASS = "vt-prefs-subtitle-chip-awaiting";
 const FLIP_SKIP_CLASSES = [CHIP_HIDDEN_CLASS, CHIP_AWAITING_CLASS];
 
 /** 共享运动曲线：起始斜率 ≈ 0.83（非 0，首帧就有位移），中段加速、末段减速。 */
-export const MOTION_EASING = "cubic-bezier(0.3, 0.05, 0.2, 1)";
+const MOTION_EASING = "cubic-bezier(0.3, 0.05, 0.2, 1)";
 /** FLIP 位移时长（同行 chip 让位）。 */
 export const FLIP_MS = 200;
 /** 浮影飞行时长（落位/回弹）。 */
 export const DROP_MS = 220;
 /** 落位后浮影淡出时长。 */
-export const GHOST_FADE_MS = 110;
+const GHOST_FADE_MS = 110;
 /** 浮影阴影淡入/淡出时长。 */
-export const GHOST_SHADOW_MS = 120;
+const GHOST_SHADOW_MS = 120;
 const DEFAULT_FADE_MS = 150;
 
 export function rectOf(el: HTMLElement): ChipRect {
@@ -241,5 +241,3 @@ export function fadeOutClone(
   clone.style.opacity = "0";
   win?.setTimeout(() => clone.remove(), durationMs + 40);
 }
-
-export { DEFAULT_FADE_MS };

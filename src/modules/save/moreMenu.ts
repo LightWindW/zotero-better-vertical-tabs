@@ -14,6 +14,11 @@ import {
   upArrowIcon,
   yesIcon,
 } from "../ui/iconSvgs";
+import {
+  animatePopupClose,
+  animatePopupOpen,
+  placePopupWithinWindow,
+} from "../ui/popupAnimation";
 import { getCachedStatus } from "../update/versionInfo";
 import {
   getUnreadFeatureVersions,
@@ -244,6 +249,13 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
   }
 
   doc.documentElement?.appendChild(menu);
+  // Clamp the menu inside the window and play the shared appear animation
+  // (identical keyframes to the other VT popups). The anchor stays "below the
+  // button", aligned with its left edge.
+  animatePopupOpen(
+    menu,
+    placePopupWithinWindow(menu, rect.left, rect.bottom + 4),
+  );
   setContextMenuOpen(doc, true);
 
   let leaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -289,15 +301,9 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
       setContextMenuOpen(doc, false);
       return;
     }
-    menu.classList.add("vertical-tabs-more-menu-leaving");
-    const onLeaveEnd = () => {
-      menu.removeEventListener("animationend", onLeaveEnd);
-      if (menu.isConnected) {
-        menu.remove();
-        setContextMenuOpen(doc, false);
-      }
-    };
-    menu.addEventListener("animationend", onLeaveEnd);
+    // Shared close path: leave keyframes + 300ms fallback; removes the element
+    // and releases the menu-open flag no matter whether animationend arrives.
+    animatePopupClose(menu, () => setContextMenuOpen(doc, false));
   };
 
   const closeMenu = (e: MouseEvent) => {

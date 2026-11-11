@@ -1,18 +1,48 @@
 import { isDarkMode } from "../render/colorUtils";
 
 const TOAST_ID = "vertical-tabs-toast";
+/** Fade-out time before the toast element is actually removed. */
+const TOAST_REMOVE_FADE_MS = 250;
 
-interface ToastState {
+/**
+ * Per-window toast state, keyed by Document.
+ *
+ * The previous module-level singleton kept a strong reference to the last
+ * container node (and therefore to that window's whole document) forever, and
+ * its timers were untracked. A WeakMap gives every window its own container
+ * and lets a closed window be collected; the timer set makes the pending
+ * dismiss/remove callbacks cancellable on teardown.
+ */
+interface DocToastState {
   container: HTMLElement | null;
-  timer: ReturnType<typeof setTimeout> | null;
+  timers: Set<ReturnType<typeof setTimeout>>;
 }
 
-const state: ToastState = {
-  container: null,
-  timer: null,
-};
+const docStates = new WeakMap<Document, DocToastState>();
 
-function ensureContainer(doc: Document): HTMLElement {
+function getDocState(doc: Document): DocToastState {
+  const existing = docStates.get(doc);
+  if (existing) return existing;
+  const state: DocToastState = { container: null, timers: new Set() };
+  docStates.set(doc, state);
+  return state;
+}
+
+/** setTimeout tracked by document: the handle is dropped when it fires. */
+function scheduleToastTimeout(
+  doc: Document,
+  fn: () => void,
+  delayMs: number,
+): void {
+  const state = getDocState(doc);
+  const timer = setTimeout(() => {
+    state.timers.delete(timer);
+    fn();
+  }, delayMs);
+  state.timers.add(timer);
+}
+
+function ensureContainer(doc: Document, state: DocToastState): HTMLElement {
   if (
     state.container &&
     state.container.ownerDocument === doc &&
@@ -42,12 +72,16 @@ function ensureContainer(doc: Document): HTMLElement {
   return container;
 }
 
-function removeToast(el: HTMLElement): void {
+function removeToast(doc: Document, el: HTMLElement): void {
   el.style.opacity = "0";
   el.style.transform = "translateY(8px)";
-  setTimeout(() => {
-    el.remove();
-  }, 250);
+  scheduleToastTimeout(
+    doc,
+    () => {
+      el.remove();
+    },
+    TOAST_REMOVE_FADE_MS,
+  );
 }
 
 /**
@@ -59,7 +93,7 @@ export function showToast(
   message: string,
   duration = 3000,
 ): void {
-  const container = ensureContainer(doc);
+  const container = ensureContainer(doc, getDocState(doc));
   const dark = isDarkMode(doc);
 
   const toast = doc.createElementNS(
@@ -91,21 +125,25 @@ export function showToast(
   toast.style.opacity = "1";
   toast.style.transform = "translateY(0)";
 
-  setTimeout(() => {
-    removeToast(toast);
-  }, duration);
+  scheduleToastTimeout(
+    doc,
+    () => {
+      removeToast(doc, toast);
+    },
+    duration,
+  );
 }
 
 /**
- * Remove any active toast from the document.
+ * Remove every toast of `doc` and stop its pending timers. Called on window
+ * teardown so a closed window cannot stay reachable through the toast state.
  */
-export function clearToast(): void {
-  if (state.timer) {
-    clearTimeout(state.timer);
-    state.timer = null;
-  }
-  if (state.container) {
-    state.container.remove();
-    state.container = null;
-  }
+export function destroyToasts(doc: Document): void {
+  const state = docStates.get(doc);
+  if (!state) return;
+  for (const timer of state.timers) clearTimeout(timer);
+  state.timers.clear();
+  state.container?.remove();
+  state.container = null;
+  docStates.delete(doc);
 }

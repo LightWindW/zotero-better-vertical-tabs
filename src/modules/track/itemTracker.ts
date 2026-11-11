@@ -69,6 +69,31 @@ const _pendingClosedTabIds = new Set<string>();
 let _pendingClosedFlushTimer: ReturnType<typeof setTimeout> | null = null;
 const PENDING_CLOSED_FLUSH_DELAY_MS = 100;
 
+/**
+ * 三份 lastReadTimes 记录是一个持久化单元（dataStore.saveLastReadTimes 一次写
+ * 三个字段），只写其中一两处的手工同步会留下「有 tab 时间但没有 itemId」或
+ * 「同一 item 的时间不一致」的脏状态。下面的 helper 是唯一的三映射写入通道。
+ */
+/** 记录 (tabId → itemId, time)：三份映射同步写，itemReadTimes 取 merge-max。 */
+function rememberLastReadTime(
+  tabId: string,
+  itemId: number,
+  time: number,
+): void {
+  _lastReadTimes[tabId] = time;
+  _lastReadItemIds[tabId] = itemId;
+  _itemReadTimes[itemId] = Math.max(_itemReadTimes[itemId] ?? 0, time);
+}
+
+/**
+ * 忘掉一个 tabId 的 tab 级记录。itemReadTimes 不在这里删：它按 item 共享，
+ * 是否清除取决于「还有没有别的标签指向同一个 item」（见 forgetClosedTabTime）。
+ */
+function forgetTabTime(tabId: string): void {
+  delete _lastReadTimes[tabId];
+  delete _lastReadItemIds[tabId];
+}
+
 export function getMainWindows(): Window[] {
   return Zotero.getMainWindows();
 }
@@ -78,8 +103,7 @@ export function markStartupRestoreDone(): void {
   const liveTabIds = new Set(getLiveOpenTabIds());
   for (const tabId of Object.keys(_lastReadTimes)) {
     if (liveTabIds.has(tabId)) continue;
-    delete _lastReadTimes[tabId];
-    delete _lastReadItemIds[tabId];
+    forgetTabTime(tabId);
   }
   // Every item tab shown in the sidebar needs a persisted timestamp, even if
   // it had no history in the previous JSON (for example, a tab opened before
@@ -94,22 +118,13 @@ export function markStartupRestoreDone(): void {
     );
     const time = storedTime || pdf.openedAt || Date.now();
     pdf.openedAt = time;
-    _lastReadTimes[pdf.tabId] = time;
-    _lastReadItemIds[pdf.tabId] = pdf.itemId;
-    _itemReadTimes[pdf.itemId] = Math.max(
-      _itemReadTimes[pdf.itemId] ?? 0,
-      time,
-    );
+    rememberLastReadTime(pdf.tabId, pdf.itemId, time);
   }
   // Keep itemReadTimes across the startup boundary. Zotero can restore a tab
   // after this point; deleting an item record here made that late tab look
   // newly opened and reset its label to "just now". Records are removed by
   // the normal tab-close path once a tab is actually closed.
   debouncedSaveLastReadTimes();
-}
-
-export function isStartupRestoreDone(): boolean {
-  return _startupRestoreDone;
 }
 
 /**
@@ -143,6 +158,24 @@ export function getLastReadItemIds(): Record<string, number> {
 
 export function getItemReadTimes(): Record<string, number> {
   return { ..._itemReadTimes };
+}
+
+/**
+ * 三份 lastReadTimes 记录的一致快照（均为浅拷贝）。
+ *
+ * 持久化与测试都从这里一次取全，避免三处 getter 各取一次快照（写入磁盘时
+ * 三份记录必须属于同一时刻，否则 JSON 里会出现互相矛盾的映射）。
+ */
+export function getLastReadTimesSnapshot(): {
+  lastReadTimes: Record<string, number>;
+  lastReadItemIds: Record<string, number>;
+  itemReadTimes: Record<string, number>;
+} {
+  return {
+    lastReadTimes: getLastReadTimes(),
+    lastReadItemIds: getLastReadItemIds(),
+    itemReadTimes: getItemReadTimes(),
+  };
 }
 
 /** Match by stable item identity, independently of session tab IDs. */
@@ -209,10 +242,19 @@ function takeStartupReadTime(
   const [candidate] = times.splice(index, 1);
   if (times.length === 0) _startupItemReadTimes.delete(itemId);
   if (candidate.tabId !== targetTabId) {
-    delete _lastReadTimes[candidate.tabId];
-    delete _lastReadItemIds[candidate.tabId];
+    forgetTabTime(candidate.tabId);
   }
   return candidate.time;
+}
+
+/**
+ * 把三份 in-memory 记录作为一次写盘（全模块唯一的 saveLastReadTimes 调用点）。
+ * 走 getLastReadTimesSnapshot 保证三份记录取自同一时刻。
+ */
+function persistLastReadTimes(): void {
+  const { lastReadTimes, lastReadItemIds, itemReadTimes } =
+    getLastReadTimesSnapshot();
+  void saveLastReadTimes(lastReadTimes, lastReadItemIds, itemReadTimes);
 }
 
 function debouncedSaveLastReadTimes(): void {
@@ -221,49 +263,63 @@ function debouncedSaveLastReadTimes(): void {
   }
   _saveLastReadTimesTimer = setTimeout(() => {
     _saveLastReadTimesTimer = null;
-    void saveLastReadTimes(
-      getLastReadTimes(),
-      getLastReadItemIds(),
-      getItemReadTimes(),
-    );
+    persistLastReadTimes();
   }, SAVE_LAST_READ_TIMES_DELAY_MS);
 }
 
+/**
+ * Force a pending debounced `lastReadTimes` write now.
+ *
+ * Close paths are debounced (a batch of tab closes must cost one disk write),
+ * so shutdown/unload — and tests asserting persisted state — call this instead
+ * of waiting for the timer.
+ */
+export function flushPendingLastReadTimesSave(): void {
+  if (!_saveLastReadTimesTimer) return;
+  clearTimeout(_saveLastReadTimesTimer);
+  _saveLastReadTimesTimer = null;
+  persistLastReadTimes();
+}
+
 export function setLastReadTime(tabId: string, time: number): void {
-  _lastReadTimes[tabId] = time;
   const itemId = _lastReadItemIds[tabId];
   if (itemId) {
-    _itemReadTimes[itemId] = time;
+    // 三份映射一次写全（itemReadTimes 用 merge-max，与 loadLastReadTimes 的
+    // merge-max 语义一致）；所有调用方传入的时间都 ≥ 已存值，故与原来的直接
+    // 赋值等价，只是不再散落成三处手工同步。
+    rememberLastReadTime(tabId, itemId, time);
     for (const pdf of _openedPDFs) {
       if (pdf.itemId !== itemId) continue;
       pdf.openedAt = time;
       _lastReadTimes[pdf.tabId] = time;
     }
+  } else {
+    _lastReadTimes[tabId] = time;
   }
   debouncedSaveLastReadTimes();
 }
 
 function forgetClosedTabTime(tabId: string): void {
   const itemId = _lastReadItemIds[tabId];
-  delete _lastReadTimes[tabId];
-  delete _lastReadItemIds[tabId];
+  forgetTabTime(tabId);
   if (!itemId || _openedPDFs.some((pdf) => pdf.itemId === itemId)) return;
   delete _itemReadTimes[itemId];
   _startupItemReadTimes.delete(itemId);
   for (const [id, storedItemId] of Object.entries(_lastReadItemIds)) {
     if (storedItemId !== itemId) continue;
-    delete _lastReadItemIds[id];
-    delete _lastReadTimes[id];
+    forgetTabTime(id);
   }
 }
 
 export function removeLastReadTime(tabId: string): void {
   forgetClosedTabTime(tabId);
-  void saveLastReadTimes(
-    getLastReadTimes(),
-    getLastReadItemIds(),
-    getItemReadTimes(),
-  );
+  // Close paths used to persist immediately: saveLastReadTimes() is a full
+  // readData() + writeData() cycle, so closing N tabs (one close notifier per
+  // tab, all flushed by the same 100ms timer) meant N read+write cycles. The
+  // shared 1s debounce folds a whole batch into one disk write;
+  // stopTracking() still force-flushes a pending write on shutdown/unload, so
+  // nothing is lost when the plugin stops.
+  debouncedSaveLastReadTimes();
 }
 
 /**
@@ -281,7 +337,8 @@ export function removeLastReadTime(tabId: string): void {
  * nothing would update the count. Category data itself is left untouched;
  * the next normal persist writes the cleaned state, and the 100ms
  * close-flush finds nothing to remove and skips its own dispatches.
- * lastReadTimes are cleaned here with a single disk write for the batch.
+ * lastReadTimes are cleaned here and written through the shared 1s debounce, so
+ * a whole batch (close-others can be many tabs) ends up as one disk write.
  */
 export function removeTabsFromTrackingSilently(tabIds: string[]): void {
   let removedAny = false;
@@ -295,12 +352,9 @@ export function removeTabsFromTrackingSilently(tabIds: string[]): void {
     }
   }
   if (removedAny) {
-    // One disk write for the whole batch (close-others can be many tabs).
-    void saveLastReadTimes(
-      getLastReadTimes(),
-      getLastReadItemIds(),
-      getItemReadTimes(),
-    );
+    // One debounced write for the whole batch (close-others can be many tabs);
+    // stopTracking() force-flushes it on shutdown/unload.
+    debouncedSaveLastReadTimes();
     dispatchPDFsChanged();
   }
 }
@@ -756,17 +810,20 @@ export function stopTracking(): void {
     _itemNotifierID = null;
   }
   if (_saveLastReadTimesTimer) {
-    clearTimeout(_saveLastReadTimesTimer);
-    _saveLastReadTimesTimer = null;
-    void saveLastReadTimes(
-      getLastReadTimes(),
-      getLastReadItemIds(),
-      getItemReadTimes(),
-    );
+    // Force-flush the debounced close-path write: shutdown/unload must not
+    // lose the last second of lastReadTimes state.
+    flushPendingLastReadTimesSave();
   }
   if (_pendingClosedFlushTimer) {
     clearTimeout(_pendingClosedFlushTimer);
     _pendingClosedFlushTimer = null;
+  }
+  if (_syncTabOrderTimer) {
+    // Cancel a pending native-order debounce/retry chain (the retry loop can
+    // schedule up to MAX_SYNC_RETRIES more timers); otherwise it would keep
+    // touching Zotero_Tabs after tracking has been torn down.
+    clearTimeout(_syncTabOrderTimer);
+    _syncTabOrderTimer = null;
   }
   _pendingClosedTabIds.clear();
   _openedPDFs = [];
@@ -789,10 +846,6 @@ export function getOpenedPDFs(): OpenedPDF[] {
 
 export function getSelectedTabId(): string {
   return _selectedTabId;
-}
-
-export function getOpenedPDFByItemId(itemId: number): OpenedPDF | undefined {
-  return _openedPDFs.find((pdf) => pdf.itemId === itemId);
 }
 
 export function getOpenedPDFByTabId(tabId: string): OpenedPDF | undefined {

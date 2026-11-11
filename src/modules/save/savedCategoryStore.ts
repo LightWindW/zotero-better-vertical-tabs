@@ -141,10 +141,3 @@ export function findSavedCategoryByName(
     (cat) => cat.name.toLowerCase() === name.trim().toLowerCase(),
   );
 }
-
-export function findSavedCategoryById(
-  collection: SavedCategoryCollection,
-  savedCategoryId: string,
-): SavedCategory | undefined {
-  return collection.categories.find((cat) => cat.id === savedCategoryId);
-}

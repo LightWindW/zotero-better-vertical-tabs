@@ -2,9 +2,10 @@
  * Track and control whether a PDF reader tab has been released (unloaded)
  * while keeping the native Zotero tab alive.
  */
-import { config } from "../../../package.json";
 import { dispatchVtEvent } from "../core/events";
+import { getBoolPref } from "../../utils/prefs";
 import {
+  getMainWindows,
   getOpenedPDFByTabId,
   getZoteroTabs,
   setReaderReleased,
@@ -14,8 +15,6 @@ import {
   resumeNativeOrderSync,
 } from "./orderSyncControl";
 
-const PREF_NAMESPACE = config.prefsPrefix;
-
 /** Tab IDs whose reader instance has been released but native tab remains. */
 const _releasedReaderTabIds = new Set<string>();
 
@@ -23,16 +22,8 @@ function vtLog(msg: string): void {
   Zotero.logError(new Error("[BVT-readerRelease] " + msg));
 }
 
-function getPrefBool(name: string, defaultValue: boolean): boolean {
-  return (
-    (Zotero.Prefs.get(`${PREF_NAMESPACE}.${name}`, true) as
-      | boolean
-      | undefined) ?? defaultValue
-  );
-}
-
 export function isShowReaderLoadedIndicatorEnabled(): boolean {
-  return getPrefBool("verticalTabs.showReaderLoadedIndicator", true);
+  return getBoolPref("verticalTabs.showReaderLoadedIndicator", true);
 }
 
 export function isReaderReleased(tabId: string): boolean {
@@ -152,10 +143,6 @@ async function doWaitForReaderLoaded(
   }
 
   return isReaderLoaded(tabId);
-}
-
-function getMainWindows(): Window[] {
-  return Zotero.getMainWindows ? Zotero.getMainWindows() : [];
 }
 
 export function dispatchReaderLoadingEvent(tabId: string): void {

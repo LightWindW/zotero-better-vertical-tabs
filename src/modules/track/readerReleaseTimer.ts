@@ -3,6 +3,8 @@
  * recently, while keeping the native Zotero tab alive.
  */
 import { config } from "../../../package.json";
+import { getBoolPref, getIntPref } from "../../utils/prefs";
+import { createPeriodicTask } from "./periodicTask";
 import { getOpenedPDFs, getSelectedTabId } from "./itemTracker";
 import {
   isReaderLoaded,
@@ -13,34 +15,12 @@ import {
 const PREF_NAMESPACE = config.prefsPrefix;
 const CHECK_INTERVAL_MS = 60 * 1000; // 1 minute
 
-let _intervalId: ReturnType<typeof setInterval> | null = null;
-let _enabledObserverID: symbol | null = null;
-let _minutesObserverID: symbol | null = null;
-
-function getPrefBool(name: string, defaultValue: boolean): boolean {
-  return (
-    (Zotero.Prefs.get(`${PREF_NAMESPACE}.${name}`, true) as
-      | boolean
-      | undefined) ?? defaultValue
-  );
-}
-
-function getPrefInt(name: string, defaultValue: number): number {
-  const raw = Zotero.Prefs.get(`${PREF_NAMESPACE}.${name}`, true);
-  if (typeof raw === "number") return raw;
-  if (typeof raw === "string") {
-    const parsed = parseInt(raw, 10);
-    if (!Number.isNaN(parsed)) return parsed;
-  }
-  return defaultValue;
-}
-
 export function isReleaseReaderEnabled(): boolean {
-  return getPrefBool("verticalTabs.releaseReaderEnabled", false);
+  return getBoolPref("verticalTabs.releaseReaderEnabled", false);
 }
 
 export function getReleaseReaderMinutes(): number {
-  const minutes = getPrefInt("verticalTabs.releaseReaderMinutes", 30);
+  const minutes = getIntPref("verticalTabs.releaseReaderMinutes", 30);
   return Math.max(1, Math.min(1440, minutes));
 }
 
@@ -64,66 +44,18 @@ export function runReaderRelease(): void {
   }
 }
 
-function startTimer(): void {
-  stopTimer();
-  _intervalId = setInterval(() => {
-    runReaderRelease();
-  }, CHECK_INTERVAL_MS);
-}
-
-function stopTimer(): void {
-  if (_intervalId !== null) {
-    clearInterval(_intervalId);
-    _intervalId = null;
-  }
-}
-
-function updateTimerState(): void {
-  if (isReleaseReaderEnabled()) {
-    startTimer();
-  } else {
-    stopTimer();
-  }
-}
+const task = createPeriodicTask({
+  enabledPref: `${PREF_NAMESPACE}.verticalTabs.releaseReaderEnabled`,
+  rerunPrefs: [`${PREF_NAMESPACE}.verticalTabs.releaseReaderMinutes`],
+  intervalMs: CHECK_INTERVAL_MS,
+  isEnabled: isReleaseReaderEnabled,
+  run: runReaderRelease,
+});
 
 export function initReaderReleaseTimer(): void {
-  if (isReleaseReaderEnabled()) {
-    runReaderRelease();
-    startTimer();
-  }
-
-  if (!_enabledObserverID) {
-    _enabledObserverID = Zotero.Prefs.registerObserver(
-      `${PREF_NAMESPACE}.verticalTabs.releaseReaderEnabled`,
-      () => {
-        if (isReleaseReaderEnabled()) {
-          runReaderRelease();
-        }
-        updateTimerState();
-      },
-    );
-  }
-
-  if (!_minutesObserverID) {
-    _minutesObserverID = Zotero.Prefs.registerObserver(
-      `${PREF_NAMESPACE}.verticalTabs.releaseReaderMinutes`,
-      () => {
-        if (isReleaseReaderEnabled()) {
-          runReaderRelease();
-        }
-      },
-    );
-  }
+  task.init();
 }
 
 export function destroyReaderReleaseTimer(): void {
-  stopTimer();
-  if (_enabledObserverID) {
-    Zotero.Prefs.unregisterObserver(_enabledObserverID);
-    _enabledObserverID = null;
-  }
-  if (_minutesObserverID) {
-    Zotero.Prefs.unregisterObserver(_minutesObserverID);
-    _minutesObserverID = null;
-  }
+  task.destroy();
 }

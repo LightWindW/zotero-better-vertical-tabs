@@ -13,15 +13,7 @@
  * 浮影落位后直接显形，避免「闪一下」）。
  */
 
-import {
-  CHIP_FIELD_ATTR,
-  CHIP_HIDDEN_CLASS,
-  FLIP_MS,
-  type ChipRectMap,
-  captureRects,
-  fadeOutClone,
-  playFlip,
-} from "./chipFlip";
+import { CHIP_FIELD_ATTR, CHIP_HIDDEN_CLASS, fadeOutClone } from "./chipFlip";
 import {
   subtitleFieldLabelId,
   type SubtitleFieldId,
@@ -68,7 +60,6 @@ export interface ChipRow {
    * 级联清理（销毁/关窗）传 false 立即移除，避免残留克隆。
    */
   clearGap(animate?: boolean): void;
-  isGapShown(): boolean;
   destroy(): void;
 }
 
@@ -229,16 +220,6 @@ export function createChipRow(options: ChipRowOptions): ChipRow {
       getChipElements().find((el) => fieldOfChip(el) === field) ?? null,
     showGap,
     clearGap,
-    isGapShown: () => gapEl !== null,
     destroy,
   };
-}
-
-/** 预览行重排时让同行 chip 让位（chip 元素会被重渲染，所以按字段键控）。 */
-export function flipChipRow(row: ChipRow, before: ChipRectMap): void {
-  playFlip(row.getChipElements(), before, { durationMs: FLIP_MS });
-}
-
-export function captureChipRow(row: ChipRow): ChipRectMap {
-  return captureRects(row.getChipElements());
 }

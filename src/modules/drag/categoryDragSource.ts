@@ -33,6 +33,8 @@ interface CategoryDragSourceState {
   wrapper: HTMLElement;
   phase: SourcePhase;
   timeouts: number[];
+  /** Pending "capture the native drag image, then start the fade" frame. */
+  rafId: number | null;
   dropped: boolean;
 }
 
@@ -56,6 +58,12 @@ function clearStateTimeouts(
   state.timeouts = [];
 }
 
+function cancelStateRaf(doc: Document, state: CategoryDragSourceState): void {
+  if (state.rafId === null) return;
+  doc.defaultView?.cancelAnimationFrame(state.rafId);
+  state.rafId = null;
+}
+
 export function startCategoryDragSource(
   doc: Document,
   wrapper: HTMLElement,
@@ -64,6 +72,7 @@ export function startCategoryDragSource(
   // Defensive: terminate any previous source sequence.
   const prev = peekState(doc);
   if (prev) {
+    cancelStateRaf(doc, prev);
     clearStateTimeouts(doc, prev);
     delete (doc as any)[STATE_KEY];
   }
@@ -74,6 +83,7 @@ export function startCategoryDragSource(
     wrapper,
     phase: "collapsing",
     timeouts: [],
+    rafId: null,
     dropped: false,
   };
   (doc as any)[STATE_KEY] = state;
@@ -96,6 +106,7 @@ export function startCategoryDragSource(
   };
 
   const begin = () => {
+    state.rafId = null;
     if (!wrapper.isConnected || peekState(doc) !== state) return;
     if (state.wasCollapsed) {
       fadeOutWrapper();
@@ -111,7 +122,7 @@ export function startCategoryDragSource(
   // Defer one frame so the native drag image is captured from the pre-drag
   // appearance (same pattern as the item-row dragstart).
   if (win?.requestAnimationFrame) {
-    win.requestAnimationFrame(begin);
+    state.rafId = win.requestAnimationFrame(begin);
   } else {
     begin();
   }
@@ -189,6 +200,7 @@ export function endCategoryDragSource(doc: Document): void {
 export function destroyCategoryDragSource(doc: Document): void {
   const state = peekState(doc);
   if (!state) return;
+  cancelStateRaf(doc, state);
   clearStateTimeouts(doc, state);
   delete (doc as any)[STATE_KEY];
 }

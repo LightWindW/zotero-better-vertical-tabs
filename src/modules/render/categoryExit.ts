@@ -18,7 +18,7 @@
 import { getCategoriesContainer } from "../sidebar/sidebar";
 
 const EXIT_CLASS = "vt-category-exit";
-export const EXIT_ANIMATION_MS = 300;
+const EXIT_ANIMATION_MS = 300;
 
 /** Wrappers currently animating out (guards against double commits). */
 const exitingWrappers = new WeakSet<HTMLElement>();

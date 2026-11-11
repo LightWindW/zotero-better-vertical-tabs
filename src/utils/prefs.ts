@@ -27,10 +27,30 @@ export function setPref<K extends keyof PluginPrefsMap>(
 }
 
 /**
- * Clear preference value.
- * Wrapper of `Zotero.Prefs.clear`.
- * @param key
+ * Boolean preference with a fallback value (read through the global branch,
+ * i.e. the absolute pref name).
  */
-export function clearPref(key: string) {
-  return Zotero.Prefs.clear(`${PREFS_PREFIX}.${key}`, true);
+export function getBoolPref(
+  key: keyof PluginPrefsMap,
+  defaultValue: boolean,
+): boolean {
+  return (getPref(key) as boolean | undefined) ?? defaultValue;
+}
+
+/**
+ * Integer preference with a fallback value. Zotero stores int prefs as numbers,
+ * but a string form can appear (e.g. after a manual prefs.js edit), so both are
+ * accepted.
+ */
+export function getIntPref(
+  key: keyof PluginPrefsMap,
+  defaultValue: number,
+): number {
+  const raw = getPref(key);
+  if (typeof raw === "number") return raw;
+  if (typeof raw === "string") {
+    const parsed = parseInt(raw, 10);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return defaultValue;
 }

@@ -34,7 +34,6 @@ export const PREFS_STRING_IDS = [
   "pref-changelog-loading",
   "pref-changelog-offline",
   "pref-changelog-pending",
-  "pref-changelog-new-version-hint",
   "pref-version-update-hint",
   "pref-version-downloading",
   "pref-version-installing",

@@ -24,6 +24,28 @@ import { measureRowGeometry } from "../render/boxMeasure";
 const DRAG_IDS_KEY = "__vtMultiDragTabIds";
 export const MULTI_SOURCE_CLASS = "vt-multi-source-collapse";
 const COLLAPSE_MS = 250;
+const CLEANUP_TIMERS_KEY = "__vtMultiDragCleanupTimers";
+
+function getCleanupTimers(doc: Document): Set<ReturnType<typeof setTimeout>> {
+  let timers = (doc as any)[CLEANUP_TIMERS_KEY] as
+    | Set<ReturnType<typeof setTimeout>>
+    | undefined;
+  if (!timers) {
+    timers = new Set();
+    (doc as any)[CLEANUP_TIMERS_KEY] = timers;
+  }
+  return timers;
+}
+
+/** setTimeout tracked per document so destroyMultiDrag can cancel it. */
+function scheduleCleanup(doc: Document, fn: () => void, delayMs: number): void {
+  const timers = getCleanupTimers(doc);
+  const timer = setTimeout(() => {
+    timers.delete(timer);
+    fn();
+  }, delayMs);
+  timers.add(timer);
+}
 
 function findRow(doc: Document, tabId: string): HTMLElement | null {
   return doc.querySelector(
@@ -83,7 +105,6 @@ export function endMultiDrag(doc: Document, dropped: boolean): void {
   delete (doc as any)[DRAG_IDS_KEY];
   if (!ids || dropped) return;
 
-  const win = doc.defaultView;
   for (const tabId of ids) {
     const row = findRow(doc, tabId);
     if (!row) continue;
@@ -114,17 +135,21 @@ export function endMultiDrag(doc: Document, dropped: boolean): void {
     row.style.marginTop = `${geometry.marginTop}px`;
     row.style.marginBottom = `${geometry.marginBottom}px`;
     row.style.opacity = "1";
-    win?.setTimeout(() => {
-      if (!row.isConnected) return;
-      row.classList.remove(MULTI_SOURCE_CLASS);
-      row.style.height = "";
-      row.style.minHeight = "";
-      row.style.paddingTop = "";
-      row.style.paddingBottom = "";
-      row.style.marginTop = "";
-      row.style.marginBottom = "";
-      row.style.opacity = "";
-    }, COLLAPSE_MS);
+    scheduleCleanup(
+      doc,
+      () => {
+        if (!row.isConnected) return;
+        row.classList.remove(MULTI_SOURCE_CLASS);
+        row.style.height = "";
+        row.style.minHeight = "";
+        row.style.paddingTop = "";
+        row.style.paddingBottom = "";
+        row.style.marginTop = "";
+        row.style.marginBottom = "";
+        row.style.opacity = "";
+      },
+      COLLAPSE_MS,
+    );
   }
 }
 
@@ -164,4 +189,12 @@ export function dispatchMultiDrop(
 
 export function destroyMultiDrag(doc: Document): void {
   delete (doc as any)[DRAG_IDS_KEY];
+  const timers = (doc as any)[CLEANUP_TIMERS_KEY] as
+    | Set<ReturnType<typeof setTimeout>>
+    | undefined;
+  if (timers) {
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+  }
+  delete (doc as any)[CLEANUP_TIMERS_KEY];
 }

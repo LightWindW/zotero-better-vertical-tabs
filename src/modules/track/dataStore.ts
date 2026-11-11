@@ -37,7 +37,7 @@ function getDataFilePath(): string {
   return PathUtils.join(storageDir.path, DATA_FILE_NAME);
 }
 
-function createDefaultData(): VerticalTabsData {
+export function createDefaultData(): VerticalTabsData {
   return {
     version: DATA_VERSION,
     categories: [],
@@ -329,22 +329,9 @@ export function assignItemToCategory(
     // categories. The target category also drops any existing pair with the
     // same tabId before appending, which handles within-category reorder.
     const categories = data.categories.map((category) => {
-      const keptItemIds: number[] = [];
-      const keptTabIds: string[] = [];
-      for (let i = 0; i < category.tabIds.length; i++) {
-        if (category.tabIds[i] !== tabId) {
-          keptItemIds.push(category.itemIds[i]);
-          keptTabIds.push(category.tabIds[i]);
-        }
-      }
-      if (category.id === categoryId) {
-        return {
-          ...category,
-          itemIds: [...keptItemIds, itemId],
-          tabIds: [...keptTabIds, tabId],
-        };
-      }
-      return { ...category, itemIds: keptItemIds, tabIds: keptTabIds };
+      const cleaned = filterPairs(category, (entry) => entry.tabId !== tabId);
+      if (category.id !== categoryId) return cleaned;
+      return insertPairsAt(cleaned, cleaned.tabIds.length, [{ itemId, tabId }]);
     });
     return { ...data, categories };
   }
@@ -368,56 +355,38 @@ export function removeItemFromAllCategories(
     // Tab-specific removal: only drop the pair matching this tabId.
     return {
       ...data,
-      categories: data.categories.map((category) => {
-        const keptItemIds: number[] = [];
-        const keptTabIds: string[] = [];
-        for (let i = 0; i < category.tabIds.length; i++) {
-          if (category.tabIds[i] !== tabId) {
-            keptItemIds.push(category.itemIds[i]);
-            keptTabIds.push(category.tabIds[i]);
-          }
-        }
-        return { ...category, itemIds: keptItemIds, tabIds: keptTabIds };
-      }),
+      categories: data.categories.map((category) =>
+        filterPairs(category, (entry) => entry.tabId !== tabId),
+      ),
     };
   }
 
   // Item-level removal: drop all pairs for this itemId.
   return {
     ...data,
-    categories: data.categories.map((category) => {
-      const indicesToRemove = new Set<number>();
-      for (let i = 0; i < category.itemIds.length; i++) {
-        if (category.itemIds[i] === itemId) {
-          indicesToRemove.add(i);
-        }
-      }
-      return {
-        ...category,
-        itemIds: category.itemIds.filter((_, i) => !indicesToRemove.has(i)),
-        tabIds: category.tabIds.filter((_, i) => !indicesToRemove.has(i)),
-      };
-    }),
+    categories: data.categories.map((category) =>
+      filterPairs(category, (entry) => entry.itemId !== itemId),
+    ),
   };
 }
 
-export function getCategoryById(
+/**
+ * itemId paired with a tabId inside a category.
+ *
+ * `tabIds` and `itemIds` are parallel arrays: the only valid pairing is by the
+ * same index. The reorder-item handler used to read `itemIds[0]`, which belongs
+ * to the category's first row, so moving/reordering any other row persisted a
+ * wrong tabId <-> itemId pair (wrong item title/icon after a restart).
+ */
+export function findItemIdForTab(
   data: VerticalTabsData,
-  categoryId: string,
-): Category | undefined {
-  return data.categories.find((category) => category.id === categoryId);
-}
-
-export function getItemCategoryId(
-  data: VerticalTabsData,
-  itemId: number,
-): string | undefined {
-  return data.categories.find((category) => category.itemIds.includes(itemId))
-    ?.id;
-}
-
-export function sortCategories(data: VerticalTabsData): Category[] {
-  return [...data.categories].sort((a, b) => a.order - b.order);
+  tabId: string,
+): number | undefined {
+  for (const category of data.categories) {
+    const index = category.tabIds.indexOf(tabId);
+    if (index >= 0) return category.itemIds[index];
+  }
+  return undefined;
 }
 
 export function reorderItemInCategory(
@@ -430,22 +399,19 @@ export function reorderItemInCategory(
     ...data,
     categories: data.categories.map((category) => {
       if (category.id !== categoryId) return category;
-      const idx = category.tabIds.indexOf(tabId);
-      if (idx < 0) return category;
+      const index = category.tabIds.indexOf(tabId);
+      if (index < 0) return category;
 
-      const pairItemId = category.itemIds[idx];
-      const keptItemIds = category.itemIds.filter((_, i) => i !== idx);
-      const keptTabIds = category.tabIds.filter((_, i) => i !== idx);
-
-      let insertAt = keptTabIds.length;
-      if (insertBeforeTabId) {
-        const targetIdx = keptTabIds.indexOf(insertBeforeTabId);
-        if (targetIdx >= 0) insertAt = targetIdx;
-      }
-
-      keptItemIds.splice(insertAt, 0, pairItemId);
-      keptTabIds.splice(insertAt, 0, tabId);
-      return { ...category, itemIds: keptItemIds, tabIds: keptTabIds };
+      const moved: ItemTabEntry = {
+        itemId: category.itemIds[index],
+        tabId,
+      };
+      const cleaned = filterPairs(category, (_entry, i) => i !== index);
+      return insertPairsAt(
+        cleaned,
+        resolvePairInsertIndex(cleaned.tabIds, insertBeforeTabId),
+        [moved],
+      );
     }),
   };
 }
@@ -460,18 +426,113 @@ export function reorderUncategorized(
   const itemIds = data.uncategorizedItemIds.filter(
     (_, i) => data.uncategorizedOrder[i] !== tabId,
   );
-  const idx = insertBeforeTabId
-    ? order.indexOf(insertBeforeTabId)
-    : order.length;
-  const insertAt = idx >= 0 ? idx : order.length;
-  order.splice(insertAt, 0, tabId);
-  itemIds.splice(insertAt, 0, itemId);
+  insertUncategorizedPairsAt(
+    order,
+    itemIds,
+    resolvePairInsertIndex(order, insertBeforeTabId),
+    [{ itemId, tabId }],
+  );
   return { ...data, uncategorizedOrder: order, uncategorizedItemIds: itemIds };
 }
 
 export interface ItemTabEntry {
   itemId: number;
   tabId: string;
+}
+
+// ── Parallel `itemIds`/`tabIds` helpers ──
+//
+// Categories (and the uncategorized list) store the two sides of every row as
+// parallel arrays. All pair mutations below go through these helpers so the
+// arrays can never drift apart; the public functions keep their exact
+// signatures and ordering semantics.
+
+function pairEntries(category: Category): ItemTabEntry[] {
+  const entries: ItemTabEntry[] = [];
+  for (let i = 0; i < category.tabIds.length; i++) {
+    entries.push({ itemId: category.itemIds[i], tabId: category.tabIds[i] });
+  }
+  return entries;
+}
+
+function withPairs(category: Category, entries: ItemTabEntry[]): Category {
+  return {
+    ...category,
+    itemIds: entries.map((entry) => entry.itemId),
+    tabIds: entries.map((entry) => entry.tabId),
+  };
+}
+
+/** Keep the pairs matching `keep` (predicate gets the pair and index). */
+function filterPairs(
+  category: Category,
+  keep: (entry: ItemTabEntry, index: number) => boolean,
+): Category {
+  return withPairs(
+    category,
+    pairEntries(category).filter((entry, index) => keep(entry, index)),
+  );
+}
+
+/** Insert a contiguous block of pairs at `insertAt` (appends at the end). */
+function insertPairsAt(
+  category: Category,
+  insertAt: number,
+  entries: ItemTabEntry[],
+): Category {
+  const pairs = pairEntries(category);
+  pairs.splice(insertAt, 0, ...entries);
+  return withPairs(category, pairs);
+}
+
+/** Resolve `insertBeforeTabId` to an insertion index (end when unknown). */
+function resolvePairInsertIndex(
+  tabIds: string[],
+  insertBeforeTabId?: string | null,
+): number {
+  if (!insertBeforeTabId) return tabIds.length;
+  const index = tabIds.indexOf(insertBeforeTabId);
+  return index >= 0 ? index : tabIds.length;
+}
+
+/**
+ * Same pair-filtering for the uncategorized parallel arrays.
+ * `itemIdFallback` reproduces the callers' previous `?? 0` coercion (omitted →
+ * the recorded value is kept as-is).
+ */
+function filterUncategorizedPairs(
+  data: VerticalTabsData,
+  keep: (tabId: string, index: number) => boolean,
+  itemIdFallback?: number,
+): { uncategorizedOrder: string[]; uncategorizedItemIds: number[] } {
+  const uncategorizedOrder: string[] = [];
+  const uncategorizedItemIds: number[] = [];
+  for (let i = 0; i < data.uncategorizedOrder.length; i++) {
+    const tabId = data.uncategorizedOrder[i];
+    if (!keep(tabId, i)) continue;
+    uncategorizedOrder.push(tabId);
+    uncategorizedItemIds.push(data.uncategorizedItemIds[i] ?? itemIdFallback);
+  }
+  return { uncategorizedOrder, uncategorizedItemIds };
+}
+
+/** Splice a block of pairs into the uncategorized parallel arrays. */
+function insertUncategorizedPairsAt(
+  uncategorizedOrder: string[],
+  uncategorizedItemIds: number[],
+  insertAt: number,
+  entries: ItemTabEntry[],
+): void {
+  uncategorizedOrder.splice(
+    insertAt,
+    0,
+    ...entries.map((entry) => entry.tabId),
+  );
+  uncategorizedItemIds.splice(
+    insertAt,
+    0,
+    ...entries.map((entry) => entry.itemId),
+  );
 }
 
 /**
@@ -491,59 +552,22 @@ export function insertItemsIntoCategoryAt(
     // Remove any existing pair whose tabId is being inserted, keeping the two
     // arrays parallel. itemId-level deduplication is intentionally not done so
     // that multiple tabs for the same item can coexist independently.
-    const keptItemIds: number[] = [];
-    const keptTabIds: string[] = [];
-    for (let i = 0; i < category.tabIds.length; i++) {
-      const itemId = category.itemIds[i];
-      const tabId = category.tabIds[i];
-      if (!tabIdsToMove.has(tabId)) {
-        keptItemIds.push(itemId);
-        keptTabIds.push(tabId);
-      }
-    }
-
-    if (category.id !== categoryId) {
-      return { ...category, itemIds: keptItemIds, tabIds: keptTabIds };
-    }
-
-    let insertAt = keptTabIds.length;
-    if (insertBeforeTabId) {
-      const idx = keptTabIds.indexOf(insertBeforeTabId);
-      if (idx >= 0) insertAt = idx;
-    }
-
-    const insertedItemIds = entries.map((e) => e.itemId);
-    const insertedTabIds = entries.map((e) => e.tabId);
-
-    return {
-      ...category,
-      itemIds: [
-        ...keptItemIds.slice(0, insertAt),
-        ...insertedItemIds,
-        ...keptItemIds.slice(insertAt),
-      ],
-      tabIds: [
-        ...keptTabIds.slice(0, insertAt),
-        ...insertedTabIds,
-        ...keptTabIds.slice(insertAt),
-      ],
-    };
+    const cleaned = filterPairs(
+      category,
+      (entry) => !tabIdsToMove.has(entry.tabId),
+    );
+    if (category.id !== categoryId) return cleaned;
+    return insertPairsAt(
+      cleaned,
+      resolvePairInsertIndex(cleaned.tabIds, insertBeforeTabId),
+      entries,
+    );
   });
-
-  const movedTabIdSet = tabIdsToMove;
-  const keptUncategorizedIndices = data.uncategorizedOrder
-    .map((id, i) => ({ id, i }))
-    .filter(({ id }) => !movedTabIdSet.has(id));
-  const newUncategorizedOrder = keptUncategorizedIndices.map(({ id }) => id);
-  const newUncategorizedItemIds = keptUncategorizedIndices.map(
-    ({ i }) => data.uncategorizedItemIds[i] ?? 0,
-  );
 
   return {
     ...data,
     categories: cleanCategories,
-    uncategorizedOrder: newUncategorizedOrder,
-    uncategorizedItemIds: newUncategorizedItemIds,
+    ...filterUncategorizedPairs(data, (tabId) => !tabIdsToMove.has(tabId), 0),
   };
 }
 
@@ -559,31 +583,18 @@ export function insertUncategorizedItemsAt(
 ): VerticalTabsData {
   const tabIdsToMove = new Set(entries.map((e) => e.tabId));
 
-  const newCategories = data.categories.map((category) => ({
-    ...category,
-    itemIds: category.itemIds.filter(
-      (_, i) => !tabIdsToMove.has(category.tabIds[i]),
-    ),
-    tabIds: category.tabIds.filter((id) => !tabIdsToMove.has(id)),
-  }));
-
-  const keptUncategorizedIndices = data.uncategorizedOrder
-    .map((id, i) => ({ id, i }))
-    .filter(({ id }) => !tabIdsToMove.has(id));
-  const order = keptUncategorizedIndices.map(({ id }) => id);
-  const itemIds = keptUncategorizedIndices.map(
-    ({ i }) => data.uncategorizedItemIds[i] ?? 0,
+  const newCategories = data.categories.map((category) =>
+    filterPairs(category, (entry) => !tabIdsToMove.has(entry.tabId)),
   );
-  let insertAt = order.length;
-  if (insertBeforeTabId) {
-    const idx = order.indexOf(insertBeforeTabId);
-    if (idx >= 0) insertAt = idx;
-  }
 
-  const insertedTabIds = entries.map((e) => e.tabId);
-  const insertedItemIds = entries.map((e) => e.itemId);
-  order.splice(insertAt, 0, ...insertedTabIds);
-  itemIds.splice(insertAt, 0, ...insertedItemIds);
+  const { uncategorizedOrder: order, uncategorizedItemIds: itemIds } =
+    filterUncategorizedPairs(data, (tabId) => !tabIdsToMove.has(tabId), 0);
+  insertUncategorizedPairsAt(
+    order,
+    itemIds,
+    resolvePairInsertIndex(order, insertBeforeTabId),
+    entries,
+  );
 
   return {
     ...data,
@@ -637,25 +648,16 @@ export function cleanStaleTabIds(
 
   return {
     ...data,
-    categories: data.categories.map((category) => {
-      const keptItemIds: number[] = [];
-      const keptTabIds: string[] = [];
-      for (let i = 0; i < category.tabIds.length; i++) {
-        const tabId = category.tabIds[i];
-        if (tabId && liveTabIds.has(tabId)) {
-          keptItemIds.push(category.itemIds[i]);
-          keptTabIds.push(tabId);
-        }
-      }
-      return { ...category, itemIds: keptItemIds, tabIds: keptTabIds };
-    }),
-    uncategorizedOrder: data.uncategorizedOrder.filter(
-      (id) => id && liveTabIds.has(id),
+    categories: data.categories.map((category) =>
+      filterPairs(
+        category,
+        (entry) => !!entry.tabId && liveTabIds.has(entry.tabId),
+      ),
     ),
-    uncategorizedItemIds: data.uncategorizedItemIds.filter((_, i) => {
-      const id = data.uncategorizedOrder[i];
-      return id && liveTabIds.has(id);
-    }),
+    ...filterUncategorizedPairs(
+      data,
+      (tabId) => !!tabId && liveTabIds.has(tabId),
+    ),
     lastReadTimes: cleanedLastReadTimes,
   };
 }
@@ -733,43 +735,31 @@ export function restoreCategoryTabIdsAndOrder(
 
   let categoriesChanged = false;
   const newCategories = data.categories.map((category) => {
-    const newItemIds: number[] = [];
-    const newTabIds: string[] = [];
+    const kept: ItemTabEntry[] = [];
     for (let i = 0; i < category.tabIds.length; i++) {
       const itemId = category.itemIds[i];
       const tabId = category.tabIds[i];
       if (liveTabIds.has(tabId)) {
-        newItemIds.push(itemId);
-        newTabIds.push(tabId);
+        kept.push({ itemId, tabId });
         continue;
       }
+      categoriesChanged = true;
       const replacement = findReplacementTabId(
         itemId,
         liveTabIdsByItemId,
         consumedLiveTabIds,
       );
-      if (replacement) {
-        newItemIds.push(itemId);
-        newTabIds.push(replacement);
-        consumedLiveTabIds.add(replacement);
-        tabIdMapping.set(tabId, replacement);
-        categoriesChanged = true;
-      } else {
-        categoriesChanged = true;
-      }
+      if (!replacement) continue;
+      kept.push({ itemId, tabId: replacement });
+      consumedLiveTabIds.add(replacement);
+      tabIdMapping.set(tabId, replacement);
     }
-    if (
-      newItemIds.length !== category.itemIds.length ||
-      newTabIds.length !== category.tabIds.length
-    ) {
-      categoriesChanged = true;
-    }
-    return { ...category, itemIds: newItemIds, tabIds: newTabIds };
+    if (kept.length !== category.tabIds.length) categoriesChanged = true;
+    return withPairs(category, kept);
   });
 
   // Restore uncategorized order the same way.
-  const newUncategorizedOrder: string[] = [];
-  const newUncategorizedItemIds: number[] = [];
+  const newUncategorized: ItemTabEntry[] = [];
   let uncategorizedChanged = false;
   for (let i = 0; i < data.uncategorizedOrder.length; i++) {
     const tabId = data.uncategorizedOrder[i];
@@ -782,22 +772,20 @@ export function restoreCategoryTabIdsAndOrder(
     }
 
     if (liveTabIds.has(tabId)) {
-      newUncategorizedOrder.push(tabId);
-      newUncategorizedItemIds.push(itemId);
+      newUncategorized.push({ itemId, tabId });
       continue;
     }
     const replacement = itemId
       ? findReplacementTabId(itemId, liveTabIdsByItemId, consumedLiveTabIds)
       : undefined;
-    if (replacement) {
-      newUncategorizedOrder.push(replacement);
-      newUncategorizedItemIds.push(itemId);
-      consumedLiveTabIds.add(replacement);
-      tabIdMapping.set(tabId, replacement);
+    if (!replacement) {
       uncategorizedChanged = true;
-    } else {
-      uncategorizedChanged = true;
+      continue;
     }
+    newUncategorized.push({ itemId, tabId: replacement });
+    consumedLiveTabIds.add(replacement);
+    tabIdMapping.set(tabId, replacement);
+    uncategorizedChanged = true;
   }
 
   if (!categoriesChanged && !uncategorizedChanged) return data;
@@ -817,8 +805,8 @@ export function restoreCategoryTabIdsAndOrder(
   return {
     ...data,
     categories: newCategories,
-    uncategorizedOrder: newUncategorizedOrder,
-    uncategorizedItemIds: newUncategorizedItemIds,
+    uncategorizedOrder: newUncategorized.map((entry) => entry.tabId),
+    uncategorizedItemIds: newUncategorized.map((entry) => entry.itemId),
     lastReadTimes: newLastReadTimes,
   };
 }

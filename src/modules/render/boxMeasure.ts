@@ -39,7 +39,7 @@ export function measureRowGeometry(
   }
   const marginTop = parseFloat(cs.marginTop) || 0;
   const marginBottom = parseFloat(cs.marginBottom) || 0;
-  if (!cs || cs.boxSizing === "border-box") {
+  if (cs.boxSizing === "border-box") {
     return { content: total, padTop: 0, padBottom: 0, marginTop, marginBottom };
   }
   const padTop = parseFloat(cs.paddingTop) || 0;

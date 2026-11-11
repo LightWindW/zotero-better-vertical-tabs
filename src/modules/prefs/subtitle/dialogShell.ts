@@ -181,6 +181,12 @@ export function createDialogShell(options: DialogShellOptions): DialogShell {
 
   const destroy = (): void => {
     closed = true;
+    // The hint timer touches hintMaxPart; cancel it so a destroyed shell does
+    // not keep the DOM/closures alive for up to HINT_MAX_MS.
+    if (hintTimer !== null) {
+      win?.clearTimeout(hintTimer);
+      hintTimer = null;
+    }
     if (root.isConnected) root.remove();
   };
 

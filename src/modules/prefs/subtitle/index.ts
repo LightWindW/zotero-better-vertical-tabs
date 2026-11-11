@@ -65,10 +65,6 @@ export function openSubtitleDialog(win: Window): void {
   }
 }
 
-export function closeSubtitleDialog(win: Window): void {
-  DIALOGS.get(win)?.requestClose();
-}
-
 function createDialog(win: Window): void {
   const doc = win.document;
   if (!doc || !doc.documentElement) return;

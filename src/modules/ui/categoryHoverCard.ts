@@ -19,6 +19,7 @@
 
 import { getString } from "../../utils/locale";
 import { isAutoExpandEnabled, SIDEBAR_ID } from "../sidebar/sidebar";
+import { createEl } from "../render/dom";
 import {
   getCardOwner,
   getCardTarget,
@@ -35,13 +36,6 @@ const CARD_MAX_WIDTH = 280;
 
 let _showTimeout: ReturnType<typeof setTimeout> | null = null;
 let _categorySuppressed = false;
-
-function createEl(doc: Document, tag: string): HTMLElement {
-  return doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    tag,
-  ) as HTMLElement;
-}
 
 function clearShowTimeout(): void {
   if (_showTimeout) {
@@ -139,15 +133,16 @@ function handleCategoryHoverEnd(event: Event): void {
   hideCard(doc, "category", HIDE_DELAY_MS);
 }
 
-/** Click / right-click / drag on a header dismisses the card immediately
- * (forced — even if the item card is the one currently visible). */
+/** Click / right-click / drag on a header dismisses the card immediately.
+ * A null owner bypasses the shell's owner guard on purpose: the card must go
+ * away even when the ITEM card (not the category card) is the visible one. */
 function handleDismiss(event: Event): void {
   const node = event.target as Node | null;
   const doc = node?.ownerDocument ?? (event.target as Document | null);
   if (!doc || typeof doc.getElementById !== "function") return;
   clearShowTimeout();
   _categorySuppressed = true;
-  hideCard(doc, "category", 0);
+  hideCardNow(doc, null);
 }
 
 /**

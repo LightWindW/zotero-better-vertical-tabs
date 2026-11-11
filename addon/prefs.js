@@ -1,6 +1,6 @@
 pref("verticalTabs.enabled", true);
-pref("verticalTabs.collapsed", false);
 pref("verticalTabs.pinned", false);
+pref("verticalTabs.width", 260);
 pref("verticalTabs.categoryColors", "");
 pref("verticalTabs.showExtra", false);
 pref("verticalTabs.showReaderLoadedIndicator", true);

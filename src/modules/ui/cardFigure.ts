@@ -11,6 +11,51 @@ function getFigurePath(itemId: number): string {
   return PathUtils.join(getFiguresDirectory(), `${itemId}.png`);
 }
 
+/**
+ * Small LRU of rendered figure data URLs.
+ *
+ * Reading the PNG and base64-encoding it again on EVERY hover was the dominant
+ * per-hover cost, and the decoded <img> stayed alive as long as the card held
+ * the data URL. Entries are keyed by the STABLE card-figure id (an attachment
+ * and its parent share the same figure), six entries cover the rows a user
+ * sweeps through before moving on, and the map is the only retained memory —
+ * so the cache is bounded and small.
+ */
+const CARD_FIGURE_CACHE_LIMIT = 6;
+const figureDataUrlCache = new Map<number, string>();
+/** Bumped whenever cached/in-flight reads must not be trusted any more. */
+let figureCacheEpoch = 0;
+
+/** LRU hit: re-insert so the most recently used entry is evicted last. */
+function readCachedFigureDataUrl(stableItemId: number): string | null {
+  const cached = figureDataUrlCache.get(stableItemId);
+  if (cached === undefined) return null;
+  figureDataUrlCache.delete(stableItemId);
+  figureDataUrlCache.set(stableItemId, cached);
+  return cached;
+}
+
+function cacheFigureDataUrl(stableItemId: number, dataUrl: string): void {
+  figureDataUrlCache.delete(stableItemId);
+  figureDataUrlCache.set(stableItemId, dataUrl);
+  while (figureDataUrlCache.size > CARD_FIGURE_CACHE_LIMIT) {
+    const oldest = figureDataUrlCache.keys().next().value;
+    if (oldest === undefined) break;
+    figureDataUrlCache.delete(oldest);
+  }
+}
+
+/**
+ * Drop one cached figure (re-capture / delete) or the whole cache (clear-all).
+ * Bumping the epoch also makes reads that are already in flight — and may
+ * have captured the OLD file bytes — abstain from caching their stale result.
+ */
+function invalidateFigureCache(stableItemId?: number): void {
+  if (stableItemId === undefined) figureDataUrlCache.clear();
+  else figureDataUrlCache.delete(stableItemId);
+  figureCacheEpoch++;
+}
+
 /** Return the stable ID used by card figures. */
 export function getCardFigureItemId(
   itemId: number,
@@ -227,26 +272,37 @@ function captureWithSelection(doc: Document): Promise<Uint8Array | null> {
 }
 
 async function savePng(itemId: number, bytes: Uint8Array): Promise<void> {
+  const stableItemId = getCardFigureItemId(itemId);
   const directory = getFiguresDirectory();
   await IOUtils.makeDirectory(directory, {
     createAncestors: true,
     ignoreExisting: true,
   });
-  const path = getFigurePath(getCardFigureItemId(itemId));
+  const path = getFigurePath(stableItemId);
   await IOUtils.write(path, bytes);
   const written = await IOUtils.read(path);
   if (!isPng(written)) throw new Error("Saved card figure is not a valid PNG");
+  // A re-captured figure must not be shadowed by the previously cached image.
+  invalidateFigureCache(stableItemId);
 }
 
 export async function getCardFigureDataUrl(
   itemId: number,
 ): Promise<string | null> {
-  const path = getFigurePath(getCardFigureItemId(itemId));
+  const stableItemId = getCardFigureItemId(itemId);
+  const cached = readCachedFigureDataUrl(stableItemId);
+  if (cached !== null) return cached;
+
+  const epoch = figureCacheEpoch;
+  const path = getFigurePath(stableItemId);
   try {
     if (!(await IOUtils.exists(path))) return null;
     const bytes = await IOUtils.read(path);
     if (!isPng(bytes)) return null;
-    return `data:image/png;base64,${bytesToBase64(bytes)}`;
+    const dataUrl = `data:image/png;base64,${bytesToBase64(bytes)}`;
+    // Do not resurrect an entry after a concurrent delete/clear invalidated us.
+    if (epoch === figureCacheEpoch) cacheFigureDataUrl(stableItemId, dataUrl);
+    return dataUrl;
   } catch (error) {
     ztoolkit.log("Failed to read card figure:", error);
     return null;
@@ -266,9 +322,11 @@ export async function hasCardFigure(itemId: number): Promise<boolean> {
 
 export async function deleteCardFigure(itemId: number): Promise<boolean> {
   if (!Number.isInteger(itemId) || itemId <= 0) return false;
-  const path = getFigurePath(getCardFigureItemId(itemId));
+  const stableItemId = getCardFigureItemId(itemId);
+  const path = getFigurePath(stableItemId);
   try {
     if (await IOUtils.exists(path)) await IOUtils.remove(path);
+    invalidateFigureCache(stableItemId);
     return true;
   } catch (error) {
     ztoolkit.log("Failed to delete card figure:", error);
@@ -278,6 +336,9 @@ export async function deleteCardFigure(itemId: number): Promise<boolean> {
 
 export async function clearCardFigures(): Promise<number[]> {
   const ids: number[] = [];
+  // Invalidate reads that already captured a file about to be deleted, and
+  // drop everything cached so far.
+  invalidateFigureCache();
   try {
     const paths = await IOUtils.getChildren(getFiguresDirectory());
     for (const path of paths) {
@@ -296,6 +357,8 @@ export async function clearCardFigures(): Promise<number[]> {
       ztoolkit.log("Failed to list card figures:", error);
     }
   }
+  // Reads that raced the deletion loop must not leave stale entries behind.
+  invalidateFigureCache();
   return ids;
 }
 

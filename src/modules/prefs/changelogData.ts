@@ -7,6 +7,11 @@
 
 import rawChangelog from "./changelog.json";
 import { PLUGIN_VERSION } from "../update/versionInfo";
+import {
+  compareVersion,
+  compareVersionDesc,
+  isVersionNewer,
+} from "../utils/version";
 
 export type ChangelogEntryType = "new" | "optimize" | "fix";
 
@@ -38,33 +43,19 @@ export function getChangelogVersions(): ChangelogVersion[] {
 
 /** 该版本号是否就是当前安装的版本。 */
 export function isCurrentVersion(version: string): boolean {
-  try {
-    return Zotero.Utilities.semverCompare(version, PLUGIN_VERSION) === 0;
-  } catch {
-    return false;
-  }
+  return compareVersion(version, PLUGIN_VERSION) === 0;
 }
 
 /** 该版本号比当前安装版本更新（已发布但用户尚未升级）。 */
 export function isPendingVersion(version: string): boolean {
-  try {
-    return Zotero.Utilities.semverCompare(version, PLUGIN_VERSION) > 0;
-  } catch {
-    return false;
-  }
+  return isVersionNewer(version, PLUGIN_VERSION);
 }
 
 /** 按版本号从新到旧排序（远程数据合并后统一排序）。 */
 export function sortChangelogVersions(
   versions: ChangelogVersion[],
 ): ChangelogVersion[] {
-  return [...versions].sort((a, b) => {
-    try {
-      return Zotero.Utilities.semverCompare(b.version, a.version);
-    } catch {
-      return b.version.localeCompare(a.version);
-    }
-  });
+  return [...versions].sort((a, b) => compareVersionDesc(a.version, b.version));
 }
 
 /** 按当前界面语言取正文；缺失时回落到英文。 */

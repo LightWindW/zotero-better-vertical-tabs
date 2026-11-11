@@ -7,13 +7,10 @@
  * layout and cause visible tab jumps.
  */
 import { dispatchVtEvent } from "../core/events";
+import { getMainWindows } from "./itemTracker";
 
 let _readerRestoreCount = 0;
 let _pendingSyncTabOrder = false;
-
-function getMainWindows(): Window[] {
-  return Zotero.getMainWindows ? Zotero.getMainWindows() : [];
-}
 
 export function pauseNativeOrderSync(): void {
   _readerRestoreCount++;

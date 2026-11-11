@@ -26,14 +26,14 @@ function isTabHeight(value: unknown): value is TabHeight {
 }
 
 export function getTabHeightValue(): TabHeight {
-  // Read the user branch. Passing `true` here reads Zotero's global/default
-  // branch instead, so a saved per-user choice always appeared as "loose"
-  // after reopening preferences or restarting Zotero.
-  const raw = Zotero.Prefs.get(TAB_HEIGHT_PREF) as string | undefined;
+  // Pass `true` so TAB_HEIGHT_PREF (an absolute pref name) is read from the real
+  // branch that the preferences UI / setPref() writes to. Passing nothing would
+  // re-prefix it with "extensions.zotero." and read a ghost branch.
+  const raw = Zotero.Prefs.get(TAB_HEIGHT_PREF, true) as string | undefined;
   return isTabHeight(raw) ? raw : "loose";
 }
 
-export function getTabHeightMinHeight(value: TabHeight): string {
+function getTabHeightMinHeight(value: TabHeight): string {
   return TAB_HEIGHT_MIN_HEIGHT[value];
 }
 

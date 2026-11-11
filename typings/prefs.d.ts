@@ -8,8 +8,8 @@ declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
       "verticalTabs.enabled": boolean;
-      "verticalTabs.collapsed": boolean;
       "verticalTabs.pinned": boolean;
+      "verticalTabs.width": number;
       "verticalTabs.categoryColors": string;
       "verticalTabs.showExtra": boolean;
       "verticalTabs.showReaderLoadedIndicator": boolean;

@@ -104,33 +104,52 @@ export function lightToDark(
 
 // ── 深色模式检测 ──
 
+const DARK_MODE_QUERY = "(prefers-color-scheme: dark)";
+
+/**
+ * 每个 document 的 MediaQueryList 缓存。
+ *
+ * `matchMedia()` 每次调用都会新建一个 MediaQueryList，而本模块处在热路径上
+ * （逐行渲染、rAF 每帧、悬浮卡逐字段）。MQL 自身会跟随系统主题实时更新
+ * `matches`，所以缓存 MQL（绝不缓存 boolean）与每次重新查询等价。
+ * 没有可用 defaultView/matchMedia 的文档缓存 null，避免反复构造/抛错重试。
+ */
+const _darkModeMqlCache = new WeakMap<Document, MediaQueryList | null>();
+
+function getDarkModeMql(doc: Document): MediaQueryList | null {
+  const cached = _darkModeMqlCache.get(doc);
+  if (cached !== undefined) return cached;
+  let mql: MediaQueryList | null = null;
+  try {
+    mql = doc.defaultView?.matchMedia(DARK_MODE_QUERY) ?? null;
+  } catch {
+    mql = null;
+  }
+  _darkModeMqlCache.set(doc, mql);
+  return mql;
+}
+
 /**
  * 返回指定文档当前是否处于深色模式。
  * 在 Reader 沙箱上下文中同样有效。
  */
 export function isDarkMode(doc: Document): boolean {
-  try {
-    const mq = doc.defaultView?.matchMedia("(prefers-color-scheme: dark)");
-    return mq?.matches ?? false;
-  } catch {
-    return false;
-  }
+  return getDarkModeMql(doc)?.matches ?? false;
 }
 
 /**
  * 注册深色模式监听器。
  * 回调参数 `isDark` 标识当前状态。
  * 返回 `() => void` 用于注销。
- * 若 doc 不可用则返回空函数。
+ * 若 doc 不可用则返回空函数。复用 isDarkMode 的同一份 MQL（全文档只构造一次）。
  */
 export function watchDarkMode(
   doc: Document,
   callback: (isDark: boolean) => void,
 ): () => void {
+  const mq = getDarkModeMql(doc);
+  if (!mq) return () => {};
   try {
-    const mq = doc.defaultView?.matchMedia("(prefers-color-scheme: dark)");
-    if (!mq) return () => {};
-
     const handler = (e: MediaQueryListEvent) => callback(e.matches);
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);

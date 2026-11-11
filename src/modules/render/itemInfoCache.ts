@@ -2,10 +2,12 @@
  * Per-item display-info cache.
  *
  * Computing a row's display fields walks the Zotero item object layer
- * (getField ×N, getCreators, getTags). That used to run for every row on
+ * (getField ×N, getCreators). That used to run for every row on
  * every render — the dominant cost of a full VT rebuild with many tabs open.
  * Item metadata changes rarely, so the results are cached per itemId and
- * invalidated by the item-modify notifier in itemTracker.
+ * invalidated by the item-modify notifier in itemTracker. The cache is a
+ * bounded LRU (ITEM_INFO_CACHE_LIMIT): a long session that browses thousands
+ * of items must not retain every ItemInfo forever.
  *
  * 自定义标签副标题（verticalTabs.subtitleFields）所需的字段也在这里一次算好，
  * 缓存复用；既有字段（authors / year / journal / university）的语义保持不变，
@@ -20,7 +22,6 @@ export interface ItemInfo {
   journal: string;
   university: string;
   extra: string;
-  tags: string[];
   /** 副标题字段：第一作者姓氏（双栏=lastName；单栏按中/外文规则推断，见 getCreatorFamilyName）。 */
   firstAuthorLastName: string;
   /** 副标题字段：第一作者（族名在前，与 authors 的格式一致）。 */
@@ -52,7 +53,6 @@ export function createEmptyItemInfo(title = ""): ItemInfo {
     journal: "",
     university: "",
     extra: "",
-    tags: [],
     firstAuthorLastName: "",
     firstAuthor: "",
     allAuthors: "",
@@ -162,7 +162,6 @@ export function computeItemInfo(item: Zotero.Item): ItemInfo {
   const journalShort = journalAbbreviation || venue;
   const shortTitle = (item.getField("shortTitle") as string) || "";
 
-  const tags = item.getTags().map((tag) => tag.tag);
   const extra = (item.getField("extra") as string) || "";
 
   return {
@@ -172,7 +171,6 @@ export function computeItemInfo(item: Zotero.Item): ItemInfo {
     journal,
     university,
     extra,
-    tags,
     firstAuthorLastName,
     firstAuthor,
     allAuthors,
@@ -184,14 +182,37 @@ export function computeItemInfo(item: Zotero.Item): ItemInfo {
   };
 }
 
+/**
+ * 缓存上限：只保留最近用到的条目。
+ *
+ * 一个会话里触达的条目数没有天然上界（标签可以开几百个，悬浮卡/搜索也会碰到
+ * 条目），而条目关掉后 ItemInfo 不会失效（invalidate 只处理 item-modify）。
+ * 1500 远大于任何真实侧栏规模，单条 ItemInfo 只是十来个短字符串，命中率高时
+ * 这个上限既不会误淘汰正在显示的条目，也不让内存随会话时间无限涨。
+ */
+export const ITEM_INFO_CACHE_LIMIT = 1500;
+
 const _infoCache = new Map<number, ItemInfo>();
 
-/** Cached variant of computeItemInfo, keyed by the item's id. */
+/**
+ * Cached variant of computeItemInfo, keyed by the item's id.
+ *
+ * LRU 依赖 Map 的插入序：命中时先 delete 再 set 把条目移到队尾，队首永远是
+ * 最近最少使用的条目；写入后超限时只淘汰队首一个。
+ */
 export function getItemInfo(item: Zotero.Item): ItemInfo {
   const cached = _infoCache.get(item.id);
-  if (cached) return cached;
+  if (cached) {
+    _infoCache.delete(item.id);
+    _infoCache.set(item.id, cached);
+    return cached;
+  }
   const info = computeItemInfo(item);
   _infoCache.set(item.id, info);
+  if (_infoCache.size > ITEM_INFO_CACHE_LIMIT) {
+    const oldest = _infoCache.keys().next().value;
+    if (oldest !== undefined) _infoCache.delete(oldest);
+  }
   return info;
 }
 

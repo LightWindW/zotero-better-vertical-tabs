@@ -30,7 +30,7 @@ const EXIT_CLASS = "vt-tab-exit";
  * earlier (0.2s), so the row is already transparent while the rows below
  * finish sliding up.
  */
-export const TAB_EXIT_ANIMATION_MS = 300;
+const TAB_EXIT_ANIMATION_MS = 300;
 
 /** Rows currently animating out (guards against double commits). */
 const exitingRows = new WeakSet<HTMLElement>();
@@ -86,6 +86,9 @@ export function animateTabsExit(
   const finish = (): void => {
     if (finished) return;
     finished = true;
+    // 与 categoryExit 对称：动画结束即归还登记（行若还在——close 失败或未重渲染
+    // ——还能再次播放退场，而不是被 WeakSet 永久挡掉）。
+    for (const row of rows) exitingRows.delete(row);
     onComplete();
   };
   const win = doc.defaultView;

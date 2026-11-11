@@ -1,4 +1,5 @@
 import { config } from "../../package.json";
+import { getPref, setPref } from "../utils/prefs";
 import { dispatchVtEvent } from "../modules/core/events";
 import { initPrefsVersionUI } from "../modules/prefs/index";
 import { openSubtitleDialog } from "../modules/prefs/subtitle/index";
@@ -16,6 +17,18 @@ export async function registerPrefsScripts(_window: Window) {
   addon.data.prefs = {
     window: _window,
   };
+  // Drop the reference when the preferences window closes: a strong ref to the
+  // whole XUL document would otherwise stay reachable until the next open or a
+  // plugin reload.
+  _window.addEventListener(
+    "unload",
+    () => {
+      if (addon.data.prefs?.window === _window) {
+        addon.data.prefs = undefined;
+      }
+    },
+    { once: true },
+  );
   bindPrefEvents();
   initPrefsVersionUI(_window);
   bindSubtitleDialogButton(_window);
@@ -31,41 +44,16 @@ function bindSubtitleDialogButton(win: Window): void {
 }
 
 function bindPrefEvents() {
-  addon.data
-    .prefs!.window.document?.querySelector(
-      `#zotero-prefpane-${config.addonRef}-enable`,
-    )
-    ?.addEventListener("command", (e: Event) => {
-      ztoolkit.log(e);
-    });
-
-  const vtCheckbox = addon.data.prefs!.window.document?.querySelector(
-    `#zotero-prefpane-${config.addonRef}-vertical-tabs-enabled`,
-  );
-  if (vtCheckbox) {
-    vtCheckbox.addEventListener("command", (e: Event) => {
-      const checked = (e.target as XUL.Checkbox).checked;
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.enabled`,
-        checked,
-        false,
-      );
-    });
-  }
-
-  // showExtra checkbox: manually fire Zotero.Prefs.set to trigger observers
-  const showExtraCheckbox = addon.data.prefs!.window.document?.querySelector(
-    `#zotero-prefpane-${config.addonRef}-show-extra`,
-  );
-  if (showExtraCheckbox) {
-    showExtraCheckbox.addEventListener("command", (e: Event) => {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.showExtra`,
-        (e.target as XUL.Checkbox).checked,
-        false,
-      );
-    });
-  }
+  // The XUL `preference="..."` attributes in preferences.xhtml already write the
+  // real pref branch for: enabled, showExtra, enableBlur, autoExpandEmbedded,
+  // applyExpandCollapseAnimation, releaseReaderEnabled, autoCloseEnabled and
+  // protectCategorizedTabs. Their duplicated manual handlers (which wrote the
+  // double-prefixed ghost branch) were removed — do NOT re-add them; the
+  // observers in lazyInit.ts / autoClose.ts / readerReleaseTimer.ts now watch the
+  // real branch instead.
+  // Kept handlers below add behaviour the binding cannot: an immediate re-render
+  // (reader indicator), value clamping (minutes/days), layout apply (tab height)
+  // and the CSV aggregation (category colors).
 
   // showReaderLoadedIndicator checkbox
   const showReaderLoadedIndicatorCheckbox =
@@ -76,10 +64,9 @@ function bindPrefEvents() {
     showReaderLoadedIndicatorCheckbox.addEventListener(
       "command",
       (e: Event) => {
-        Zotero.Prefs.set(
-          `${config.prefsPrefix}.verticalTabs.showReaderLoadedIndicator`,
+        setPref(
+          "verticalTabs.showReaderLoadedIndicator",
           (e.target as XUL.Checkbox).checked,
-          false,
         );
         // Re-render VT sidebars so the indicator visibility updates immediately.
         for (const win of Zotero.getMainWindows()) {
@@ -87,21 +74,6 @@ function bindPrefEvents() {
         }
       },
     );
-  }
-
-  // releaseReaderEnabled checkbox
-  const releaseReaderEnabledCheckbox =
-    addon.data.prefs!.window.document?.querySelector(
-      `#zotero-prefpane-${config.addonRef}-release-reader-enabled`,
-    );
-  if (releaseReaderEnabledCheckbox) {
-    releaseReaderEnabledCheckbox.addEventListener("command", (e: Event) => {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.releaseReaderEnabled`,
-        (e.target as XUL.Checkbox).checked,
-        false,
-      );
-    });
   }
 
   // releaseReaderMinutes input: clamp to 1-1440 and set pref
@@ -115,71 +87,7 @@ function bindPrefEvents() {
       if (Number.isNaN(minutes)) minutes = 30;
       minutes = Math.max(1, Math.min(1440, minutes));
       releaseReaderMinutesInput.value = String(minutes);
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.releaseReaderMinutes`,
-        minutes,
-        false,
-      );
-    });
-  }
-
-  // enableBlur checkbox: manually fire Zotero.Prefs.set to trigger observers
-  const enableBlurCheckbox = addon.data.prefs!.window.document?.querySelector(
-    `#zotero-prefpane-${config.addonRef}-enable-blur`,
-  );
-  if (enableBlurCheckbox) {
-    enableBlurCheckbox.addEventListener("command", (e: Event) => {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.enableBlur`,
-        (e.target as XUL.Checkbox).checked,
-        false,
-      );
-    });
-  }
-
-  // autoExpandEmbedded checkbox: keep the sidebar layout in sync immediately
-  // when the preference is changed from the preferences window.
-  const autoExpandEmbeddedCheckbox =
-    addon.data.prefs!.window.document?.querySelector(
-      `#zotero-prefpane-${config.addonRef}-auto-expand-embedded`,
-    );
-  if (autoExpandEmbeddedCheckbox) {
-    autoExpandEmbeddedCheckbox.addEventListener("command", (e: Event) => {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.autoExpandEmbedded`,
-        (e.target as XUL.Checkbox).checked,
-        false,
-      );
-    });
-  }
-
-  // Expand/collapse animation checkbox. The sidebar preference observer
-  // applies the change to every initialized main window immediately.
-  const expandCollapseAnimationCheckbox =
-    addon.data.prefs!.window.document?.querySelector(
-      `#zotero-prefpane-${config.addonRef}-apply-expand-collapse-animation`,
-    );
-  if (expandCollapseAnimationCheckbox) {
-    expandCollapseAnimationCheckbox.addEventListener("command", (e: Event) => {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.applyExpandCollapseAnimation`,
-        (e.target as XUL.Checkbox).checked,
-        false,
-      );
-    });
-  }
-
-  // autoCloseEnabled checkbox
-  const autoCloseCheckbox = addon.data.prefs!.window.document?.querySelector(
-    `#zotero-prefpane-${config.addonRef}-auto-close-enabled`,
-  );
-  if (autoCloseCheckbox) {
-    autoCloseCheckbox.addEventListener("command", (e: Event) => {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.autoCloseEnabled`,
-        (e.target as XUL.Checkbox).checked,
-        false,
-      );
+      setPref("verticalTabs.releaseReaderMinutes", minutes);
     });
   }
 
@@ -193,25 +101,7 @@ function bindPrefEvents() {
       if (Number.isNaN(days)) days = 7;
       days = Math.max(1, Math.min(365, days));
       autoCloseDaysInput.value = String(days);
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.autoCloseDays`,
-        days,
-        false,
-      );
-    });
-  }
-
-  const protectCategorizedTabsCheckbox =
-    addon.data.prefs!.window.document?.querySelector(
-      `#zotero-prefpane-${config.addonRef}-protect-categorized-tabs`,
-    );
-  if (protectCategorizedTabsCheckbox) {
-    protectCategorizedTabsCheckbox.addEventListener("command", (e: Event) => {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.protectCategorizedTabs`,
-        (e.target as XUL.Checkbox).checked,
-        false,
-      );
+      setPref("verticalTabs.autoCloseDays", days);
     });
   }
 
@@ -223,16 +113,13 @@ function bindPrefEvents() {
     tabHeightMenulist.value = getTabHeightValue();
     tabHeightMenulist.addEventListener("command", () => {
       const value = tabHeightMenulist.value as TabHeight;
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.verticalTabs.tabHeight`,
-        value,
-        false,
-      );
+      setPref("verticalTabs.tabHeight", value);
       applyTabHeightToAllWindows(value);
     });
   }
 
   // Category color inputs (2-6)
+  const savedColors = getPref("verticalTabs.categoryColors");
   const colorInputs: HTMLInputElement[] = [];
   for (let i = 2; i <= 6; i++) {
     const input = addon.data.prefs!.window.document?.getElementById(
@@ -240,22 +127,15 @@ function bindPrefEvents() {
     ) as HTMLInputElement | null;
     if (input) {
       // Load saved value
-      const saved = Zotero.Prefs.get(
-        `${config.prefsPrefix}.verticalTabs.categoryColors`,
-      ) as string | undefined;
-      if (saved) {
-        const parts = saved.split(",").map((s) => s.trim());
+      if (savedColors) {
+        const parts = savedColors.split(",").map((s) => s.trim());
         if (parts[i - 2]) input.value = parts[i - 2];
       }
       input.addEventListener("change", () => {
         colorInputs[i - 2] = input;
         const values = colorInputs.map((inp) => inp?.value || "").join(",");
         if (values.split(",").filter(Boolean).length === 5) {
-          Zotero.Prefs.set(
-            `${config.prefsPrefix}.verticalTabs.categoryColors`,
-            values,
-            false,
-          );
+          setPref("verticalTabs.categoryColors", values);
         }
       });
       colorInputs[i - 2] = input;

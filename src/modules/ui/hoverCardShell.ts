@@ -30,6 +30,7 @@
 
 import { getPopupColors, getPopupStyleSheet } from "../render/popupStyleUtils";
 import { isDarkMode } from "../render/colorUtils";
+import { createEl } from "../render/dom";
 import { resolveLiveCardTarget } from "./cardTargetResolver";
 
 export const HOVER_CARD_ID = "vertical-tabs-hover-card";
@@ -37,6 +38,14 @@ export type HoverCardOwner = "item" | "category";
 
 /** Card horizontal padding (12px × 2) — inner width = clientWidth minus it. */
 export const CARD_PADDING_X = 24;
+
+/**
+ * Class on the metadata field labels rendered by hoverCard.ts's createField().
+ * applyCardTheme() recolors these labels on dark-mode/blur changes; selecting
+ * by class (instead of an inline-style substring such as "font-weight: 600")
+ * keeps the card title — which shares that inline style — out of it.
+ */
+export const CARD_FIELD_LABEL_CLASS = "vt-hover-card-field-label";
 
 let _owner: HoverCardOwner | null = null;
 let _currentTarget: HTMLElement | null = null;
@@ -46,13 +55,6 @@ let _showSequence = 0;
 
 /** Grace period between opacity 0 and display:none so the fade-out plays. */
 const FADE_OUT_SETTLE_MS = 160;
-
-function createEl(doc: Document, tag: string): HTMLElement {
-  return doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    tag,
-  ) as HTMLElement;
-}
 
 export function getCardOwner(): HoverCardOwner | null {
   return _owner;
@@ -119,7 +121,7 @@ export function applyCardTheme(doc: Document): void {
 
   const dark = isDarkMode(doc);
   const labels = card.querySelectorAll<HTMLElement>(
-    '[style*="font-weight: 600"]',
+    `.${CARD_FIELD_LABEL_CLASS}`,
   );
   labels.forEach((label: HTMLElement) => {
     label.style.color = dark ? "#aaa" : "var(--material-text-muted, #666)";
@@ -404,7 +406,17 @@ export function hideCard(
     // from layout — setting display:none in the same frame kills the fade.
     _displayNoneTimer = setTimeout(() => {
       _displayNoneTimer = null;
-      if (card.style.opacity === "0") card.style.display = "none";
+      if (card.style.opacity === "0") {
+        card.style.display = "none";
+        // Release the rendered content: the figure <img> keeps its data URL
+        // and decoded bitmap alive for as long as the card holds it. The card
+        // is rebuilt by showCard() on the next show, and showCard() cancels
+        // this timer before rendering, so a card that is being re-shown is
+        // never cleared here. Only the inner wrapper's children are dropped —
+        // the wrapper itself must stay (getCardInner).
+        const inner = getCardInner(card);
+        if (inner) inner.replaceChildren();
+      }
       _owner = null;
       _currentTarget = null;
     }, FADE_OUT_SETTLE_MS);

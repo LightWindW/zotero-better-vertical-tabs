@@ -11,6 +11,7 @@ import {
   createEmptyItemInfo,
   getItemTypeImageSrc,
 } from "../render/itemInfoCache";
+import { createEl } from "../render/dom";
 import { getCardFigureDataUrl, getCardFigureItemId } from "./cardFigure";
 import {
   isAutoExpandEnabled,
@@ -20,6 +21,7 @@ import {
 } from "../sidebar/sidebar";
 import {
   applyCardTheme,
+  CARD_FIELD_LABEL_CLASS,
   CARD_PADDING_X,
   destroyCardEl,
   getCardOwner,
@@ -40,13 +42,6 @@ const ITEM_CARD_WIDTH = 320;
 const CARD_FIGURE_MAX_HEIGHT = 220;
 const PREF_ENABLE_BLUR = `${config.prefsPrefix}.verticalTabs.enableBlur`;
 
-function createEl(doc: Document, tag: string): HTMLElement {
-  return doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    tag,
-  ) as HTMLElement;
-}
-
 function createField(
   doc: Document,
   label: string,
@@ -59,6 +54,7 @@ function createField(
     "margin-top: 6px; display: flex; gap: 6px; align-items: center;";
 
   const labelEl = createEl(doc, "span");
+  labelEl.classList.add(CARD_FIELD_LABEL_CLASS);
   labelEl.style.cssText =
     "font-weight: 600; color: var(--material-text-muted, #666); flex-shrink: 0;";
   if (iconSrc) {
@@ -189,7 +185,7 @@ async function renderCard(
   }
   const showExtra = Zotero.Prefs.get(
     `${config.prefsPrefix}.verticalTabs.showExtra`,
-    false,
+    true,
   ) as boolean;
   if (showExtra) {
     const extraClean = info.extra.replace(/<\/?[^>]+(>|$)/g, "").trim();
@@ -317,99 +313,6 @@ async function renderCard(
       figureTitle.style.background = `linear-gradient(to bottom, transparent 0, ${titleGradientColor} ${fadeHeight}px, ${titleGradientColor} 100%)`;
     }
   }
-
-  // Fallback for an item with no metadata created before image loading.
-  if (metadata.childElementCount === 0) {
-    // 父条目 (for notes)
-    if (isNote && parentId) {
-      const parentItem = Zotero.Items.get(parentId as number) as
-        | Zotero.Item
-        | false;
-      if (parentItem) {
-        const parentTitle = (parentItem.getField("title") as string) || "";
-        if (parentTitle) {
-          metadata.appendChild(createField(doc, "父条目", parentTitle));
-        }
-      }
-    }
-
-    // Authors
-    if (info.authors) {
-      metadata.appendChild(
-        createField(
-          doc,
-          getString("vertical-tabs-authors"),
-          info.authors,
-          `chrome://${config.addonRef}/content/icons/author.svg`,
-          isDarkMode(doc) ? "brightness(0) invert(1)" : "",
-        ),
-      );
-    }
-
-    // Date
-    if (info.year) {
-      metadata.appendChild(
-        createField(
-          doc,
-          getString("vertical-tabs-year"),
-          info.year,
-          `chrome://${config.addonRef}/content/icons/time.svg`,
-          isDarkMode(doc) ? "brightness(0) invert(1)" : "",
-        ),
-      );
-    }
-
-    // Publication / Conference / School (skip for notes)
-    if (!isNote) {
-      const pubLabel = info.journal
-        ? getString("vertical-tabs-journal")
-        : info.university
-          ? getString("vertical-tabs-university")
-          : "";
-      const pubValue = info.journal || info.university || "";
-      if (pubValue) {
-        const itemTypeIcon = metaItem
-          ? getItemTypeImageSrc((metaItem as Zotero.Item).itemType)
-          : "";
-        const whiteItemTypeIcon = itemTypeIcon.replace(
-          /\/(?:light|dark)\//,
-          "/white/",
-        );
-        metadata.appendChild(
-          createField(
-            doc,
-            pubLabel,
-            pubValue,
-            whiteItemTypeIcon || undefined,
-            isDarkMode(doc) ? "" : "brightness(0) saturate(100%) invert(40%)",
-          ),
-        );
-      }
-    }
-
-    // Extra (备注) — only when preference enabled
-    const showExtra = Zotero.Prefs.get(
-      `${config.prefsPrefix}.verticalTabs.showExtra`,
-      false,
-    ) as boolean;
-    if (showExtra) {
-      const extraClean = info.extra.replace(/<\/?[^>]+(>|$)/g, "").trim();
-      if (extraClean) {
-        if (metadata.childElementCount > 0) {
-          metadata.appendChild(createMetadataSeparator(doc));
-        }
-        metadata.appendChild(
-          createField(doc, getString("vertical-tabs-extra"), extraClean),
-        );
-      }
-    }
-  }
-
-  // 兜底分支若补出了元信息，仍要挂上分隔线 + metadata（否则内容不可见）。
-  if (metadata.childElementCount > 0 && !metadata.isConnected) {
-    card.appendChild(separator);
-    card.appendChild(metadata);
-  }
 }
 
 let _showTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -418,7 +321,6 @@ let _captureItemId: number | null = null;
 let _captureRowItemId: number | null = null;
 let _renderToken = 0;
 let _pendingItemId: number | null = null;
-let _pendingTabId: string | null = null;
 let _suppressed = false;
 const _sidebarHoverRows = new WeakMap<Document, HTMLElement>();
 const _sidebarHoverLocks = new WeakMap<Document, "menu">();
@@ -543,12 +445,14 @@ function handleSidebarItemMouseMove(event: MouseEvent): void {
     return;
   }
 
-  if (isPointOverSidebarTopZone(doc, event.clientX, event.clientY)) {
-    clearSidebarHoverRow(doc, true);
-    return;
-  }
-
   const rowSelector = ".vertical-tabs-item[data-item-id]";
+
+  // Cheap path: the pointer is on an item row — the common case, mousemove
+  // fires continuously on it. The event target already IS that row (or one of
+  // its descendants), so a single closest() walk resolves it: no
+  // elementFromPoint, no querySelectorAll over the whole sidebar and no
+  // per-row rect reads. The selector guarantees the `data-item-id` attribute;
+  // `data-tab-id` stays optional exactly as in the coordinate fallback below.
   const hitRow = target.closest(rowSelector) as HTMLElement | null;
   if (hitRow) {
     if (!isSidebarRowPointerVisible(hitRow)) {
@@ -557,6 +461,14 @@ function handleSidebarItemMouseMove(event: MouseEvent): void {
     }
     sidebar.classList.remove("vt-sidebar-row-band-hover");
     activateSidebarHoverRow(doc, hitRow, event.clientY);
+    return;
+  }
+
+  // Coordinate fallback for the areas that are NOT a row (gaps between rows,
+  // container padding, the fixed controls at the top). Only this rare path
+  // needs hit testing and layout reads.
+  if (isPointOverSidebarTopZone(doc, event.clientX, event.clientY)) {
+    clearSidebarHoverRow(doc, true);
     return;
   }
 
@@ -761,9 +673,8 @@ function showHoverCard(
 
 function handleItemHover(event: Event): void {
   const customEvent = event as CustomEvent;
-  const { itemId, tabId, clientY } = customEvent.detail as {
+  const { itemId, clientY } = customEvent.detail as {
     itemId: number;
-    tabId: string;
     clientY?: number;
   };
   const target = event.target as HTMLElement;
@@ -803,24 +714,20 @@ function handleItemHover(event: Event): void {
       !isAutoExpandEnabled()
     ) {
       _pendingItemId = null;
-      _pendingTabId = null;
       showHoverCard(doc, target, itemId, clientY);
       return;
     }
     // VT not expanded yet: remember this item and show card once expansion completes.
     _pendingItemId = itemId;
-    _pendingTabId = tabId;
     return;
   }
   // Wait for the VT expand width animation to finish before showing hover card.
   if (isExpandAnimating(doc)) {
     _pendingItemId = itemId;
-    _pendingTabId = tabId;
     return;
   }
 
   _pendingItemId = null;
-  _pendingTabId = null;
 
   showHoverCard(doc, target, itemId, clientY);
 }
@@ -838,7 +745,6 @@ function handleItemHoverEnd(event: Event): void {
   }
 
   _pendingItemId = null;
-  _pendingTabId = null;
   _currentItemId = null;
   _renderToken++;
 
@@ -852,7 +758,6 @@ function handleExpandAnimationComplete(event: Event): void {
 
   const pendingItemId = _pendingItemId;
   _pendingItemId = null;
-  _pendingTabId = null;
 
   if (!pendingItemId) return;
 
@@ -1035,7 +940,6 @@ export function suppressCard(
     _showTimeout = null;
   }
   _pendingItemId = null;
-  _pendingTabId = null;
   if (!preserveItemId) _currentItemId = null;
   if (immediate) {
     hideCardNow(doc, "item");
@@ -1064,7 +968,6 @@ export function initHoverCard(doc: Document): void {
     clearSidebarHoverRow(doc, true);
     _currentItemId = null;
     _pendingItemId = null;
-    _pendingTabId = null;
     _renderToken++;
     if (_showTimeout) {
       clearTimeout(_showTimeout);
@@ -1113,10 +1016,12 @@ export function initHoverCard(doc: Document): void {
   };
 
   try {
+    // PREF_ENABLE_BLUR is an absolute pref name → global=true watches the real
+    // branch that the preferences UI writes.
     blurObserverSymbol = Zotero.Prefs.registerObserver(
       PREF_ENABLE_BLUR,
       blurObserver,
-      false,
+      true,
     );
   } catch {
     // ignore
@@ -1184,7 +1089,6 @@ export function destroyHoverCard(doc: Document): void {
   _captureItemId = null;
   _captureRowItemId = null;
   _pendingItemId = null;
-  _pendingTabId = null;
   _suppressed = false;
   destroyCardEl(doc);
 }

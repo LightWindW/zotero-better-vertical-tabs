@@ -31,8 +31,12 @@ const TITLE_BAR_ID = "zotero-title-bar";
 /** Inner React render target we observe for library-tab changes. */
 const TAB_BAR_CONTAINER_ID = "tab-bar-container";
 const OBSERVER_KEY = "__vtNativeTabBarObserver";
-const VISIBILITY_RETRY_OBSERVER_KEY = "__vtNativeTabBarVisibilityObserver";
-const READER_SYNC_OBSERVER_KEY = "__vtReaderToolbarSyncObserver";
+/**
+ * One document-wide MutationObserver handling both late title-bar/sidebar
+ * mounting and reader sandbox/iframe insertion (previously two observers on
+ * the same root).
+ */
+const DOC_MUTATION_OBSERVER_KEY = "__vtDocMutationObserver";
 const READER_UI_OBSERVER_KEY = "__vtReaderUIRenderObserver";
 const READER_FRAME_SYNC_KEY = "__vtReaderToolbarSyncHandler";
 const ANIMATION_MS = 300;
@@ -51,6 +55,15 @@ const nativeTabBarDisplayState = new WeakMap<
   { value: string; priority: string }
 >();
 const readerUIDocuments = new Set<Document>();
+
+interface ReaderUIFrameState {
+  rafId: number | null;
+  dirty: boolean;
+}
+
+/** Per-reader-document rAF state; see scheduleReaderUIToolbarSync(). */
+const readerUIFrameState = new WeakMap<Document, ReaderUIFrameState>();
+
 const toolbarTransitionState = new WeakMap<
   HTMLElement,
   {
@@ -247,6 +260,70 @@ function syncReaderToolbarDocument(
   }
 }
 
+/**
+ * Coalesce the per-reader-document toolbar sync into at most one leading call
+ * plus one trailing frame.
+ *
+ * The READER_UI MutationObserver can fire several batches while the reader UI
+ * mounts; each used to run a full syncReaderToolbarDocument pass. The leading
+ * call keeps the initial batch immediate (the reader document may be hidden or
+ * throttled, so a pure-rAF implementation could delay/lose it), and any further
+ * batch inside the same frame collapses into one trailing rAF call that sees
+ * the final DOM.
+ */
+function scheduleReaderUIToolbarSync(doc: Document, win: Window): void {
+  let state = readerUIFrameState.get(doc);
+  if (!state) {
+    state = { rafId: null, dirty: false };
+    readerUIFrameState.set(doc, state);
+  }
+  state.dirty = true;
+  if (state.rafId !== null) return;
+
+  // Leading sync: the first batch of a reader load must be applied right away.
+  syncReaderToolbarDocument(doc, isReaderToolbarPaddingEnabled());
+  state.dirty = false;
+  // Degrade to the old behaviour when the window has no rAF (it still works,
+  // just without coalescing).
+  if (typeof win.requestAnimationFrame !== "function") return;
+  state.rafId = win.requestAnimationFrame(() => {
+    const frame = readerUIFrameState.get(doc);
+    if (!frame) return; // cancelled by prune/destroy
+    frame.rafId = null;
+    if (!frame.dirty) return;
+    frame.dirty = false;
+    syncReaderToolbarDocument(doc, isReaderToolbarPaddingEnabled());
+  });
+}
+
+/** Cancel a pending reader-document rAF (reader pruned or plugin torn down). */
+function cancelReaderUIFrame(doc: Document): void {
+  const state = readerUIFrameState.get(doc);
+  if (!state) return;
+  if (state.rafId !== null) doc.defaultView?.cancelAnimationFrame(state.rafId);
+  readerUIFrameState.delete(doc);
+}
+
+/**
+ * Drop readers that have been closed/released: disconnect their READER_UI
+ * observer and forget the document. Without this the Set (and every observer)
+ * grew with each opened reader for the whole plugin session, keeping the
+ * detached reader DOM alive and making every later sync walk dead documents.
+ * `liveDocs` must contain every document of the currently registered readers.
+ */
+function pruneReaderUIDocuments(liveDocs: Set<Document>): void {
+  for (const doc of readerUIDocuments) {
+    if (liveDocs.has(doc)) continue;
+    cancelReaderUIFrame(doc);
+    const observer = (doc as any)[READER_UI_OBSERVER_KEY] as
+      | MutationObserver
+      | undefined;
+    observer?.disconnect();
+    delete (doc as any)[READER_UI_OBSERVER_KEY];
+    readerUIDocuments.delete(doc);
+  }
+}
+
 function syncReaderSandboxDocuments(
   enabled: boolean,
   pinned = isPinned(),
@@ -254,8 +331,8 @@ function syncReaderSandboxDocuments(
   const readers = (Zotero.Reader as any)?._readers as
     | Array<Record<string, any>>
     | undefined;
-  if (!readers) return;
-  readers.forEach((reader) => {
+  const liveDocs = new Set<Document>();
+  for (const reader of readers ?? []) {
     try {
       const iframe = reader._iframe as
         | (Element & {
@@ -273,6 +350,7 @@ function syncReaderSandboxDocuments(
         iframe?.contentDocument,
       ].filter((readerDoc): readerDoc is Document => !!readerDoc);
       for (const readerDoc of documents) {
+        liveDocs.add(readerDoc);
         syncReaderToolbarDocument(readerDoc, enabled, pinned);
         ensureReaderUIDocumentObserver(readerDoc);
       }
@@ -286,7 +364,10 @@ function syncReaderSandboxDocuments(
     } catch {
       // Reader instances can be torn down while the registry is scanned.
     }
-  });
+  }
+  // Always runs, even when Zotero.Reader is unavailable (liveDocs stays empty
+  // and every tracked document is pruned) — closed readers must not linger.
+  pruneReaderUIDocuments(liveDocs);
 }
 
 function ensureReaderUIDocumentObserver(doc: Document): void {
@@ -306,7 +387,7 @@ function ensureReaderUIDocumentObserver(doc: Document): void {
       }),
     );
     if (toolbarAdded) {
-      syncReaderToolbarDocument(doc, isReaderToolbarPaddingEnabled());
+      scheduleReaderUIToolbarSync(doc, win);
     }
   });
   observer.observe(root, { childList: true, subtree: true });
@@ -314,38 +395,65 @@ function ensureReaderUIDocumentObserver(doc: Document): void {
   readerUIDocuments.add(doc);
 }
 
-function ensureReaderSandboxObserver(doc: Document): void {
-  if ((doc as any)[READER_SYNC_OBSERVER_KEY]) return;
+/**
+ * One observer for the whole document: React late-mounts `#zotero-title-bar` /
+ * `#tab-bar-container` / the VT sidebar, and reader sandbox iframes appear
+ * later too. Both used to get their own documentElement subtree observer; they
+ * are merged here and dispatched from a single addedNodes scan, in the same
+ * relative order the two callbacks used to fire (visibility first, then reader
+ * sandbox sync).
+ */
+function ensureDocMutationObserver(doc: Document): void {
+  if ((doc as any)[DOC_MUTATION_OBSERVER_KEY]) return;
   const root = doc.documentElement;
   const win = doc.defaultView;
   if (!root || !win) return;
   const observer = new win.MutationObserver((records: MutationRecord[]) => {
-    if (
-      records.some((record) =>
-        Array.from(record.addedNodes).some(
-          (node: Node | null) =>
-            !!node &&
-            node.nodeType === 1 &&
-            !!(
-              (node as Element).matches?.("iframe, browser") ||
-              (node as Element).querySelector?.("iframe, browser")
-            ),
-        ),
-      )
-    ) {
+    let titleBarNodeAdded = false;
+    let sandboxNodeAdded = false;
+    for (const record of records) {
+      for (const node of Array.from(record.addedNodes)) {
+        if (!node || node.nodeType !== 1) continue;
+        const element = node as Element;
+        if (
+          !titleBarNodeAdded &&
+          (element.id === TITLE_BAR_ID ||
+            element.id === TAB_BAR_CONTAINER_ID ||
+            element.id === SIDEBAR_ID ||
+            !!element.querySelector(
+              `#${TITLE_BAR_ID}, #${TAB_BAR_CONTAINER_ID}, #${SIDEBAR_ID}`,
+            ))
+        ) {
+          titleBarNodeAdded = true;
+        }
+        if (
+          !sandboxNodeAdded &&
+          !!(
+            element.matches?.("iframe, browser") ||
+            element.querySelector?.("iframe, browser")
+          )
+        ) {
+          sandboxNodeAdded = true;
+        }
+        if (titleBarNodeAdded && sandboxNodeAdded) break;
+      }
+      if (titleBarNodeAdded && sandboxNodeAdded) break;
+    }
+    if (titleBarNodeAdded) applyNativeTabBarVisibility(doc);
+    if (sandboxNodeAdded) {
       syncReaderSandboxDocuments(isReaderToolbarPaddingEnabled());
     }
   });
   observer.observe(root, { childList: true, subtree: true });
-  (doc as any)[READER_SYNC_OBSERVER_KEY] = observer;
+  (doc as any)[DOC_MUTATION_OBSERVER_KEY] = observer;
 }
 
-function destroyReaderSandboxObserver(doc: Document): void {
-  const observer = (doc as any)[READER_SYNC_OBSERVER_KEY] as
+function destroyDocMutationObserver(doc: Document): void {
+  const observer = (doc as any)[DOC_MUTATION_OBSERVER_KEY] as
     | MutationObserver
     | undefined;
   observer?.disconnect();
-  delete (doc as any)[READER_SYNC_OBSERVER_KEY];
+  delete (doc as any)[DOC_MUTATION_OBSERVER_KEY];
 }
 
 function syncMacOSTopSpacer(
@@ -388,7 +496,7 @@ function syncMacOSTopSpacer(
   for (const readerDoc of readerUIDocuments) {
     syncReaderToolbarDocument(readerDoc, toolbarPaddingEnabled, pinned);
   }
-  ensureReaderSandboxObserver(doc);
+  ensureDocMutationObserver(doc);
 }
 
 function syncMacOSTopSpacerSafely(
@@ -423,7 +531,7 @@ export function syncNativeTabBarLayout(
  * so the user always keeps a tab UI.
  */
 export function applyNativeTabBarVisibility(doc: Document): void {
-  ensureNativeTabBarVisibilityObserver(doc);
+  ensureDocMutationObserver(doc);
   const titleBar = getTitleBar(doc);
   const hide = isNativeTabBarHidden() && isVtGloballyEnabled();
   syncMacOSTopSpacerSafely(doc, hide);
@@ -433,46 +541,6 @@ export function applyNativeTabBarVisibility(doc: Document): void {
   if (!titleBar) return;
   cancelTitleBarAnimation(titleBar);
   clearTitleBarInlineStyles(titleBar);
-}
-
-/**
- * The add-on can initialize before Zotero finishes mounting its React tab
- * strip and the vertical-tabs sidebar. Watch for those late nodes and apply
- * the persisted state again once the actual targets exist.
- */
-function ensureNativeTabBarVisibilityObserver(doc: Document): void {
-  if ((doc as any)[VISIBILITY_RETRY_OBSERVER_KEY]) return;
-  const root = doc.documentElement;
-  const win = doc.defaultView;
-  if (!root || !win) return;
-
-  const observer = new win.MutationObserver((records: MutationRecord[]) => {
-    const relevantNodeAdded = records.some((record) =>
-      Array.from(record.addedNodes).some((node) => {
-        if (!node || node.nodeType !== 1) return false;
-        const element = node as Element;
-        return (
-          element.id === TITLE_BAR_ID ||
-          element.id === TAB_BAR_CONTAINER_ID ||
-          element.id === SIDEBAR_ID ||
-          !!element.querySelector(
-            `#${TITLE_BAR_ID}, #${TAB_BAR_CONTAINER_ID}, #${SIDEBAR_ID}`,
-          )
-        );
-      }),
-    );
-    if (relevantNodeAdded) applyNativeTabBarVisibility(doc);
-  });
-  observer.observe(root, { childList: true, subtree: true });
-  (doc as any)[VISIBILITY_RETRY_OBSERVER_KEY] = observer;
-}
-
-function destroyNativeTabBarVisibilityObserver(doc: Document): void {
-  const observer = (doc as any)[VISIBILITY_RETRY_OBSERVER_KEY] as
-    | MutationObserver
-    | undefined;
-  observer?.disconnect();
-  delete (doc as any)[VISIBILITY_RETRY_OBSERVER_KEY];
 }
 
 /**
@@ -603,10 +671,13 @@ export function toggleNativeTabBar(doc: Document): void {
 /** Per-window teardown: observer off, tab bar restored, button removed. */
 export function destroyNativeTabBarToggle(doc: Document): void {
   destroyNativeTabBarObserver(doc);
-  destroyNativeTabBarVisibilityObserver(doc);
   restoreNativeTabBar(doc);
-  destroyReaderSandboxObserver(doc);
+  // Disconnect AFTER restore: restoreNativeTabBar runs the layout sync, whose
+  // ensureDocMutationObserver() would otherwise re-create the observer. This
+  // leaves the same end state as the old two-observer teardown.
+  destroyDocMutationObserver(doc);
   for (const readerDoc of readerUIDocuments) {
+    cancelReaderUIFrame(readerDoc);
     const observer = (readerDoc as any)[READER_UI_OBSERVER_KEY] as
       | MutationObserver
       | undefined;

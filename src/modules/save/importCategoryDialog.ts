@@ -1,8 +1,12 @@
 import { getString } from "../../utils/locale";
 import { dispatchVtEvent } from "../core/events";
 import { isDarkMode } from "../render/colorUtils";
-import { getDialogStyleSheet } from "../render/popupStyleUtils";
 import { renameIcon, svgElement, trashIcon, yesIcon } from "../ui/iconSvgs";
+import {
+  closeModal,
+  createModalShell,
+  getModalThemeColors,
+} from "../ui/modalShell";
 import { setDialogOpen } from "../sidebar/sidebar";
 import {
   deleteSavedCategory,
@@ -14,17 +18,19 @@ import {
 } from "./savedCategoryStore";
 
 const OVERLAY_ID = "vt-import-dialog-overlay";
+// Cleanup for the inline rename input's document-level mousedown listener: it is
+// registered while the user edits a saved category and must be removed even when
+// the dialog is closed mid-edit (✕ / Esc / outside click), otherwise the closed
+// window's Document is kept alive by the listener.
+const inlineEditCleanups = new WeakMap<Document, () => void>();
 
 function getThemeColors(doc: Document) {
   const dark = isDarkMode(doc);
   return {
+    ...getModalThemeColors(doc),
     badgeBorder: dark ? "#555" : "#DBDBDB",
     badgeBg: dark ? "#3a3a3a" : "#E4E4E4",
-    text: dark ? "#eee" : "#333",
     icon: dark ? "#aaa" : "#6C6C6C",
-    dialogBorder: dark
-      ? "1px solid rgba(85, 85, 85, 0.5)"
-      : "1px solid rgba(182, 182, 182, 0.5)",
   };
 }
 
@@ -285,13 +291,20 @@ function enableRenameMode(
     if (countSpan) {
       badgeEl.appendChild(countSpan);
     }
-    doc.removeEventListener("mousedown", onClickOutside, true);
+    detachOutside();
   };
 
   const onClickOutside = (e: MouseEvent) => {
     if (!input.contains(e.target as Node)) {
       void finish();
     }
+  };
+
+  // Single place that removes both the listener and its registry entry, so the
+  // dialog close path can call the same cleanup.
+  const detachOutside = (): void => {
+    doc.removeEventListener("mousedown", onClickOutside, true);
+    inlineEditCleanups.delete(doc);
   };
 
   input.addEventListener("keydown", (e: KeyboardEvent) => {
@@ -311,25 +324,35 @@ function enableRenameMode(
       if (countSpan) {
         badgeEl.appendChild(countSpan);
       }
-      doc.removeEventListener("mousedown", onClickOutside, true);
+      detachOutside();
     }
   });
 
-  setTimeout(() => doc.addEventListener("mousedown", onClickOutside, true), 0);
+  setTimeout(() => {
+    // The dialog may have been closed while this 0ms task was pending; never
+    // register a document listener for an already removed dialog.
+    if (!doc.getElementById(OVERLAY_ID)) return;
+    doc.addEventListener("mousedown", onClickOutside, true);
+    inlineEditCleanups.set(doc, detachOutside);
+  }, 0);
 }
 
-function closeImportDialog(doc: Document): void {
+export function closeImportDialog(doc: Document): void {
   const overlay = doc.getElementById(OVERLAY_ID) as HTMLElement | null;
-  if (!overlay || overlay.classList.contains("vt-import-dialog-leaving"))
-    return;
-  overlay.classList.add("vt-import-dialog-leaving");
-  const onLeaveEnd = (e: AnimationEvent) => {
-    if (e.target !== overlay) return;
-    overlay.removeEventListener("animationend", onLeaveEnd);
-    overlay.remove();
-    setDialogOpen(doc, false);
+  if (!overlay) return;
+  // Drop a pending inline-rename listener before the overlay starts leaving
+  // (the input is about to be removed and the listener would outlive the
+  // dialog) and once more after it is gone, for the 0ms registration window.
+  const detachInlineEdit = (): void => {
+    inlineEditCleanups.get(doc)?.();
   };
-  overlay.addEventListener("animationend", onLeaveEnd);
+  closeModal({
+    doc,
+    overlay,
+    id: OVERLAY_ID,
+    onClosed: detachInlineEdit,
+    onDone: detachInlineEdit,
+  });
 }
 
 export async function showImportCategoryDialog(doc: Document): Promise<void> {
@@ -337,64 +360,23 @@ export async function showImportCategoryDialog(doc: Document): Promise<void> {
   setDialogOpen(doc, true);
 
   const collection = await loadSavedCategories();
-  const colors = getThemeColors(doc);
-
-  const overlay = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  overlay.id = OVERLAY_ID;
-  overlay.style.cssText = `
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.3);
-    z-index: 100001;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  `;
-
-  const dialog = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  dialog.className = "vt-import-dialog";
-  dialog.style.cssText = getDialogStyleSheet(doc);
-
-  const header = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  header.className = "vt-import-dialog-header";
-  header.textContent = getString("vertical-tabs-import-dialog-title");
-  header.style.cssText = `
-    padding: 16px 20px;
-    font-size: 15px;
-    font-weight: 600;
-    border-bottom: ${colors.dialogBorder};
-    color: ${colors.text};
-  `;
-  dialog.appendChild(header);
-
-  const listContainer = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  listContainer.className = "vt-import-dialog-list";
-  listContainer.style.cssText = `
-    padding: 8px 0;
-    overflow-y: auto;
-    flex: 1;
-  `;
-  renderSavedCategoryList(doc, listContainer, collection);
-  dialog.appendChild(listContainer);
-
-  overlay.appendChild(dialog);
-  doc.documentElement?.appendChild(overlay);
-
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) {
-      closeImportDialog(doc);
-    }
+  const shell = createModalShell(doc, {
+    id: OVERLAY_ID,
+    className: "vt-import-dialog",
+    label: getString("vertical-tabs-import-dialog-title"),
+    headerClassName: "vt-import-dialog-header",
+    // The import dialog has no ✕ button: backdrop click is its only pointer
+    // close path (Esc inside the rename input is handled separately).
+    showCloseButton: false,
+    contentClassName: "vt-import-dialog-list",
+    contentCss: `
+      padding: 8px 0;
+      overflow-y: auto;
+      flex: 1;
+    `,
+    onRequestClose: () => closeImportDialog(doc),
   });
+
+  renderSavedCategoryList(doc, shell.content, collection);
+  doc.documentElement?.appendChild(shell.overlay);
 }

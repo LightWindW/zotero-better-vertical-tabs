@@ -160,11 +160,3 @@ export function cancelCategoryCollapseAnimation(
     if (items) items.style.height = "";
   }
 }
-
-/**
- * Returns true if the wrapper currently has a collapse/expand animation
- * in progress.
- */
-export function isCategoryCollapseAnimating(wrapper: HTMLElement): boolean {
-  return stateMap.has(wrapper);
-}

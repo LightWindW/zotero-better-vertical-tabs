@@ -21,6 +21,15 @@ const LAST_PANE_PREF = "lastSelectedPrefPane";
 const RETRY_DELAYS_MS = [0, 200, 500, 1000, 2000, 3500];
 const CLEAR_DELAY_MS = 6000;
 
+/** Pending retry/clear timers for the restore chain (see restorePaneAfterReload). */
+const retryTimers: Array<ReturnType<typeof setTimeout>> = [];
+
+/** Cancel any pending retry chain. Only used by failure/cancel/clear paths. */
+function clearRetryTimers(): void {
+  for (const timer of retryTimers) clearTimeout(timer);
+  retryTimers.length = 0;
+}
+
 /** 旧插件在发起更新前调用：只有用户此刻正停在本插件面板时才记录。 */
 export function rememberPaneForReload(): void {
   const onOurPane = getPrefsWindows().some((win) => {
@@ -33,8 +42,12 @@ export function rememberPaneForReload(): void {
   }
 }
 
-/** 更新失败时清掉标记。 */
+/**
+ * 清掉标记（更新失败 / 取消 / 已到位），同时取消尚未执行的重试定时器。
+ * 正常重试链不受影响：只有「已到位」或显式 clear 才会提前结束它。
+ */
 export function clearPaneForReload(): void {
+  clearRetryTimers();
   setPref(KEEP_PANE_PREF, "");
 }
 
@@ -68,9 +81,9 @@ export function restorePaneAfterReload(): void {
   };
 
   for (const delay of RETRY_DELAYS_MS) {
-    setTimeout(attempt, delay);
+    retryTimers.push(setTimeout(attempt, delay));
   }
-  setTimeout(() => clearPaneForReload(), CLEAR_DELAY_MS);
+  retryTimers.push(setTimeout(() => clearPaneForReload(), CLEAR_DELAY_MS));
 }
 
 interface PrefsController {

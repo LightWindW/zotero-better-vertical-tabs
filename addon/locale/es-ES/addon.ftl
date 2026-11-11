@@ -95,8 +95,6 @@ vertical-tabs-remove-from-category = Quitar de la categoría
 vertical-tabs-authors = Autores
 vertical-tabs-year = Año
 vertical-tabs-journal = Revista
-vertical-tabs-tags = Etiquetas
-vertical-tabs-thumbnail-error = Miniatura no disponible
 
 # Pestañas verticales — búsqueda / botones / menús
 vertical-tabs-search-placeholder = Buscar

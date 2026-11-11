@@ -5,26 +5,34 @@
  * - 主窗口「更多 → 新功能介绍」只传未读版本，并在打开后把版本记为已读；
  * - 首选项「新功能介绍」传全部版本，且不写已读状态。
  *
- * 样式与 help 弹窗同源（overlay + 居中卡片 + Esc/遮罩/× 关闭），
- * 内容按版本分组，支持段落、列表、`**粗体**` 与图片（addon/content/figs/）。
+ * 壳（overlay / 居中卡片 / header / 关闭动画）由 ui/modalShell 统一提供；
+ * 本文件只保留版本内容渲染、远程刷新与「最新一层的寻址」语义。
  */
 
 import { config } from "../../../package.json";
 import { getString } from "../../utils/locale";
 import { isDarkMode } from "../render/colorUtils";
-import { getDialogStyleSheet } from "../render/popupStyleUtils";
+import {
+  closeModal,
+  createModalShell,
+  getModalThemeColors,
+  type ModalThemeColors,
+} from "../ui/modalShell";
 import { setDialogOpen } from "../sidebar/sidebar";
+import { PLUGIN_VERSION } from "../update/versionInfo";
+import { isVersionNewer } from "../utils/version";
 import {
   getLocalizedText,
   parseInlineSegments,
   sortFeatureVersions,
-  PLUGIN_VERSION,
   type FeatureEntry,
   type FeatureVersion,
 } from "./featuresData";
 
 const OVERLAY_ID = "vt-features-dialog-overlay";
-const escListeners = new Map<Document, (e: KeyboardEvent) => void>();
+// Weak keys: a main window closed while the dialog is open must not leave its
+// Document (and the keydown listener closure) reachable from this module.
+const escListeners = new WeakMap<Document, (e: KeyboardEvent) => void>();
 
 export interface FeaturesDialogOptions {
   versions: FeatureVersion[];
@@ -38,42 +46,52 @@ export interface FeaturesDialogOptions {
   refresh?: () => Promise<FeatureVersion[]>;
 }
 
-interface DialogColors {
-  text: string;
-  muted: string;
-  border: string;
+interface DialogColors extends ModalThemeColors {
   imageBorder: string;
   pending: string;
 }
 
-export function closeFeaturesDialog(doc: Document): void {
-  const overlay = doc.getElementById(OVERLAY_ID) as HTMLElement | null;
-  if (!overlay || overlay.classList.contains("vt-features-dialog-leaving")) {
-    return;
-  }
+/**
+ * The overlay currently on top for this document. A rapid close→reopen can
+ * leave the previous layer connected while its 300ms leave animation runs; it
+ * carries the same id, so getElementById() returned the stale node and every
+ * close path (Esc / ✕ / backdrop) appeared to do nothing on the new dialog.
+ * Always address the LAST layer in document order.
+ */
+function getLatestOverlay(doc: Document): HTMLElement | null {
+  const overlays = Array.from(
+    doc.querySelectorAll(`#${OVERLAY_ID}`),
+  ) as HTMLElement[];
+  return overlays.length ? overlays[overlays.length - 1] : null;
+}
 
+/** A layer that is still fully open, i.e. not playing its leave animation. */
+function hasActiveOverlay(doc: Document): boolean {
+  return (
+    Array.from(doc.querySelectorAll(`#${OVERLAY_ID}`)) as HTMLElement[]
+  ).some((el) => !el.classList.contains("vt-features-dialog-leaving"));
+}
+
+function detachEscListener(doc: Document): void {
   const escListener = escListeners.get(doc);
-  if (escListener) {
-    doc.removeEventListener("keydown", escListener, true);
-    escListeners.delete(doc);
-  }
+  if (!escListener) return;
+  doc.removeEventListener("keydown", escListener, true);
+  escListeners.delete(doc);
+}
 
-  overlay.classList.add("vt-features-dialog-leaving");
-  let finished = false;
-  const finish = (): void => {
-    if (finished) return;
-    finished = true;
-    overlay.removeEventListener("animationend", onLeaveEnd);
-    if (overlay.isConnected) overlay.remove();
-    setDialogOpen(doc, false);
-  };
-  const onLeaveEnd = (e: AnimationEvent): void => {
-    if (e.target !== overlay) return;
-    finish();
-  };
-  overlay.addEventListener("animationend", onLeaveEnd);
-  // 兜底：某些上下文（如首选项窗口）没有对应 keyframes 时也要能移除。
-  setTimeout(finish, 300);
+export function closeFeaturesDialog(doc: Document): void {
+  const overlay = getLatestOverlay(doc);
+  if (!overlay) return;
+  closeModal({
+    doc,
+    overlay,
+    id: OVERLAY_ID,
+    // Do not release the sidebar dialog guard when a newer layer has already
+    // taken over (rapid close→reopen): the old layer's exit callback must not
+    // unlock the dialog that is now on top.
+    hasNewerLayer: hasActiveOverlay,
+    onClosed: () => detachEscListener(doc),
+  });
 }
 
 export function showFeaturesDialog(
@@ -81,117 +99,46 @@ export function showFeaturesDialog(
   options: FeaturesDialogOptions,
 ): void {
   closeFeaturesDialog(doc);
+  // A previous layer may still be connected (its 300ms leave animation is
+  // running) and would keep a second node with the same id in the document.
+  // Drop every leftover node up front so the next close always addresses the
+  // layer this call is about to create.
+  for (const stale of Array.from(
+    doc.querySelectorAll(`#${OVERLAY_ID}`),
+  ) as HTMLElement[]) {
+    stale.remove();
+  }
   const suppressSidebar = options.suppressSidebar !== false;
   if (suppressSidebar) {
     setDialogOpen(doc, true);
   }
 
-  const colors: DialogColors = isDarkMode(doc)
-    ? {
-        text: "#eee",
-        muted: "#aaa",
-        border: "1px solid rgba(85, 85, 85, 0.5)",
-        imageBorder: "1px solid rgba(255, 255, 255, 0.16)",
-        pending: "#ff8a80",
-      }
-    : {
-        text: "#333",
-        muted: "#6C6C6C",
-        border: "1px solid rgba(182, 182, 182, 0.5)",
-        imageBorder: "1px solid rgba(0, 0, 0, 0.12)",
-        pending: "#d93025",
-      };
-
-  const overlay = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  overlay.id = OVERLAY_ID;
-  overlay.style.cssText = `
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.3);
-    z-index: 100001;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  `;
-
-  const dialog = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  dialog.className = "vt-features-dialog";
-  dialog.setAttribute("role", "dialog");
-  dialog.style.cssText = `${getDialogStyleSheet(doc)}
-    min-width: 420px;
-    max-width: min(620px, calc(100vw - 48px));
-    max-height: 74vh;`;
+  const dark = isDarkMode(doc);
+  const colors: DialogColors = {
+    ...getModalThemeColors(doc),
+    imageBorder: dark
+      ? "1px solid rgba(255, 255, 255, 0.16)"
+      : "1px solid rgba(0, 0, 0, 0.12)",
+    pending: dark ? "#ff8a80" : "#d93025",
+  };
 
   const titleText = getString("vertical-tabs-features-dialog-title");
-  dialog.setAttribute("aria-label", titleText);
-
-  const header = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  header.style.cssText = `
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 20px;
-    font-size: 15px;
-    font-weight: 600;
-    border-bottom: ${colors.border};
-    color: ${colors.text};
-  `;
-  const title = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "span",
-  ) as HTMLElement;
-  title.textContent = titleText;
-  header.appendChild(title);
-
-  const closeBtn = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "button",
-  ) as HTMLButtonElement;
-  closeBtn.setAttribute("aria-label", getString("dialog-close"));
-  closeBtn.title = getString("dialog-close");
-  closeBtn.textContent = "×";
-  closeBtn.style.cssText = `
-    -moz-appearance: none;
-    appearance: none;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
-    padding: 4px;
-    border-radius: 4px;
-    font-size: 18px;
-    line-height: 1;
-    color: ${colors.muted};
-  `;
-  closeBtn.addEventListener("mouseenter", () => {
-    closeBtn.style.background =
-      "var(--material-button-hover, rgba(0, 0, 0, 0.06))";
+  const shell = createModalShell(doc, {
+    id: OVERLAY_ID,
+    className: "vt-features-dialog",
+    label: titleText,
+    minWidth: "420px",
+    maxWidth: "min(620px, calc(100vw - 48px))",
+    maxHeight: "74vh",
+    contentCss: `
+      padding: 16px 20px;
+      overflow-y: auto;
+      flex: 1;
+      color: ${colors.text};
+    `,
+    onRequestClose: () => closeFeaturesDialog(doc),
   });
-  closeBtn.addEventListener("mouseleave", () => {
-    closeBtn.style.background = "transparent";
-  });
-  closeBtn.addEventListener("click", () => closeFeaturesDialog(doc));
-  header.appendChild(closeBtn);
-  dialog.appendChild(header);
-
-  const content = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  content.style.cssText = `
-    padding: 16px 20px;
-    overflow-y: auto;
-    flex: 1;
-    color: ${colors.text};
-  `;
+  const content = shell.content;
 
   const renderVersions = (versions: FeatureVersion[]): void => {
     content.textContent = "";
@@ -232,7 +179,7 @@ export function showFeaturesDialog(
     void options
       .refresh()
       .then((versions) => {
-        if (!dialog.isConnected) return;
+        if (!shell.dialog.isConnected) return;
         renderVersions(versions);
       })
       .catch(() => {
@@ -241,21 +188,12 @@ export function showFeaturesDialog(
       });
   }
 
-  dialog.appendChild(content);
-  overlay.appendChild(dialog);
-  doc.documentElement?.appendChild(overlay);
-
-  overlay.addEventListener("click", (e) => {
-    if (e.target === overlay) {
-      closeFeaturesDialog(doc);
-    }
-  });
+  doc.documentElement?.appendChild(shell.overlay);
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeFeaturesDialog(doc);
-    }
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeFeaturesDialog(doc);
   };
   escListeners.set(doc, onKeyDown);
   doc.addEventListener("keydown", onKeyDown, true);
@@ -268,11 +206,7 @@ interface VersionSectionOptions {
 }
 
 function isPendingVersion(version: string): boolean {
-  try {
-    return Zotero.Utilities.semverCompare(version, PLUGIN_VERSION) > 0;
-  } catch {
-    return false;
-  }
+  return isVersionNewer(version, PLUGIN_VERSION);
 }
 
 function buildVersionSection(

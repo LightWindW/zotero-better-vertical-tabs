@@ -12,29 +12,20 @@
  * never fades in) and removing it again, letting the base rule's
  * `outline-color 0.3s ease` transition play the fade-out. No timers or inline
  * styles are left behind; dark mode colors come from the existing CSS rules.
+ *
+ * The mark/consume machinery lives in ../render/oneShotMark.ts.
  */
+
+import { createDocMark } from "../render/oneShotMark";
 
 export type DropOutlineFadeTarget =
   | { type: "category"; categoryId: string }
   | { type: "drop-zone" };
 
-const TARGET_KEY = "__vtDropOutlineFadeTarget";
-const STALE_TIMEOUT_KEY = "__vtDropOutlineFadeStaleTimeout";
-/**
- * A mark is meant to be consumed by the very next re-render. If no render
- * follows (failed drop, no data change), expire the mark so a later unrelated
- * render cannot replay a stale fade.
- */
-const STALE_TIMEOUT_MS = 2000;
-
-function clearStaleTimeout(doc: Document): void {
-  const win = doc.defaultView;
-  const existing = (doc as any)[STALE_TIMEOUT_KEY] as number | undefined;
-  if (existing !== undefined && win) {
-    win.clearTimeout(existing);
-  }
-  delete (doc as any)[STALE_TIMEOUT_KEY];
-}
+const fadeMark = createDocMark<DropOutlineFadeTarget>({
+  key: "__vtDropOutlineFadeTarget",
+  staleMs: 2000,
+});
 
 /**
  * Record the drop target whose dashed outline should fade out after the next
@@ -46,31 +37,19 @@ export function markDropOutlineFade(
   target: DropOutlineFadeTarget | null,
 ): void {
   if (!target) return;
-  clearStaleTimeout(doc);
-  (doc as any)[TARGET_KEY] = target;
-  const win = doc.defaultView;
-  if (win) {
-    (doc as any)[STALE_TIMEOUT_KEY] = win.setTimeout(() => {
-      delete (doc as any)[TARGET_KEY];
-      delete (doc as any)[STALE_TIMEOUT_KEY];
-    }, STALE_TIMEOUT_MS);
-  }
+  fadeMark.mark(doc, target);
 }
 
 /** Take the pending fade target (once), clearing any stale-timeout. */
 export function consumeDropOutlineFade(
   doc: Document,
 ): DropOutlineFadeTarget | null {
-  const target = (doc as any)[TARGET_KEY] as DropOutlineFadeTarget | undefined;
-  delete (doc as any)[TARGET_KEY];
-  clearStaleTimeout(doc);
-  return target ?? null;
+  return fadeMark.consume(doc);
 }
 
 /** Drop a pending mark without consuming it (drop aborted / render never came). */
 export function clearDropOutlineFade(doc: Document): void {
-  delete (doc as any)[TARGET_KEY];
-  clearStaleTimeout(doc);
+  fadeMark.clear(doc);
 }
 
 /**

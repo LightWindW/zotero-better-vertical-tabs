@@ -14,6 +14,7 @@
  */
 
 import { isDarkMode, lightToDark } from "./colorUtils";
+import { createDocMark } from "./oneShotMark";
 
 export interface CategoryColorFadeMark {
   categoryId: string;
@@ -23,23 +24,10 @@ export interface CategoryColorFadeMark {
   newColor?: string;
 }
 
-const MARK_KEY = "__vtCategoryColorFade";
-const STALE_TIMEOUT_KEY = "__vtCategoryColorFadeStaleTimeout";
-/**
- * A mark is meant to be consumed by the very next re-render. If no render
- * follows, expire the mark so a later unrelated render cannot replay a stale
- * fade.
- */
-const STALE_TIMEOUT_MS = 2000;
-
-function clearStaleTimeout(doc: Document): void {
-  const win = doc.defaultView;
-  const existing = (doc as any)[STALE_TIMEOUT_KEY] as number | undefined;
-  if (existing !== undefined && win) {
-    win.clearTimeout(existing);
-  }
-  delete (doc as any)[STALE_TIMEOUT_KEY];
-}
+const colorFadeMark = createDocMark<CategoryColorFadeMark>({
+  key: "__vtCategoryColorFade",
+  staleMs: 2000,
+});
 
 /** "#F2F2F2" is the "no color" sentinel — normalize it away. */
 function normalizeColor(color: string | undefined): string | undefined {
@@ -57,25 +45,14 @@ export function markCategoryColorFade(
   const oldColor = normalizeColor(mark.oldColor);
   const newColor = normalizeColor(mark.newColor);
   if (oldColor === newColor) return;
-  clearStaleTimeout(doc);
-  (doc as any)[MARK_KEY] = { categoryId: mark.categoryId, oldColor, newColor };
-  const win = doc.defaultView;
-  if (win) {
-    (doc as any)[STALE_TIMEOUT_KEY] = win.setTimeout(() => {
-      delete (doc as any)[MARK_KEY];
-      delete (doc as any)[STALE_TIMEOUT_KEY];
-    }, STALE_TIMEOUT_MS);
-  }
+  colorFadeMark.mark(doc, { categoryId: mark.categoryId, oldColor, newColor });
 }
 
 /** Take the pending color-fade mark (once), clearing any stale-timeout. */
 export function consumeCategoryColorFade(
   doc: Document,
 ): CategoryColorFadeMark | null {
-  const mark = (doc as any)[MARK_KEY] as CategoryColorFadeMark | undefined;
-  delete (doc as any)[MARK_KEY];
-  clearStaleTimeout(doc);
-  return mark ?? null;
+  return colorFadeMark.consume(doc);
 }
 
 /**

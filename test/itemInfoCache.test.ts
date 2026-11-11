@@ -7,11 +7,13 @@ import {
   getItemInfo,
   getItemTypeImageSrc,
   invalidateItemInfo,
+  ITEM_INFO_CACHE_LIMIT,
 } from "../src/modules/render/itemInfoCache";
 
 interface FakeItem {
   item: Zotero.Item;
   getFieldCallCount: () => number;
+  getTagsCallCount: () => number;
 }
 
 function fakeItem(
@@ -22,10 +24,10 @@ function fakeItem(
     firstName: string;
     fieldMode?: number;
   }> = [],
-  tags: string[] = [],
   itemType?: string,
 ): FakeItem {
   let getFieldCalls = 0;
+  let getTagsCalls = 0;
   const item = {
     id,
     itemType,
@@ -34,9 +36,17 @@ function fakeItem(
       return fields[name] ?? "";
     },
     getCreators: () => creators,
-    getTags: () => tags.map((tag) => ({ tag })),
+    // tags 已不再是 ItemInfo 字段：这里只计数，用来断言生产代码不再读取它。
+    getTags: () => {
+      getTagsCalls++;
+      return [];
+    },
   } as unknown as Zotero.Item;
-  return { item, getFieldCallCount: () => getFieldCalls };
+  return {
+    item,
+    getFieldCallCount: () => getFieldCalls,
+    getTagsCallCount: () => getTagsCalls,
+  };
 }
 
 describe("itemInfoCache", function () {
@@ -45,25 +55,21 @@ describe("itemInfoCache", function () {
   });
 
   describe("computeItemInfo", function () {
-    it("reads title/date/journal/extra/tags from the item", function () {
-      const { item } = fakeItem(
-        1,
-        {
-          title: "Deep Learning",
-          date: "2020-05-01",
-          publicationTitle: "Nature",
-          extra: "note",
-        },
-        [],
-        ["ml", "ai"],
-      );
+    it("reads title/date/journal/extra from the item", function () {
+      const { item, getTagsCallCount } = fakeItem(1, {
+        title: "Deep Learning",
+        date: "2020-05-01",
+        publicationTitle: "Nature",
+        extra: "note",
+      });
       const info = computeItemInfo(item);
       assert.equal(info.title, "Deep Learning");
       // year 保持既有 YYYY-MM 语义（纯年份用 yearOnly）。
       assert.equal(info.year, "2020-05");
       assert.equal(info.journal, "Nature");
       assert.equal(info.extra, "note");
-      assert.deepEqual(info.tags, ["ml", "ai"]);
+      // tags 是死字段（生产代码零读取），computeItemInfo 不得再调用 getTags。
+      assert.equal(getTagsCallCount(), 0);
     });
 
     it("falls back: Untitled, proceedingsTitle, institution", function () {
@@ -132,7 +138,6 @@ describe("itemInfoCache", function () {
         6,
         { conferenceName: "CVPR", proceedingsTitle: "Proc. CVPR" },
         [],
-        [],
         "conferencePaper",
       );
       const info = computeItemInfo(item);
@@ -142,7 +147,7 @@ describe("itemInfoCache", function () {
     });
 
     it("uses university as venue for theses", function () {
-      const { item } = fakeItem(7, { university: "MIT" }, [], [], "thesis");
+      const { item } = fakeItem(7, { university: "MIT" }, [], "thesis");
       const info = computeItemInfo(item);
       assert.equal(info.venue, "MIT");
       assert.equal(info.journalShort, "MIT");
@@ -188,6 +193,34 @@ describe("itemInfoCache", function () {
       a.item = fakeItem(20, { title: "A2" }).item;
       assert.equal(getItemInfo(a.item).title, "A2");
       assert.equal(getItemInfo(b.item).title, "B");
+    });
+
+    it("evicts the least recently used entry at the cache limit", function () {
+      getItemInfo(fakeItem(1, { title: "One" }).item);
+      for (let id = 2; id <= ITEM_INFO_CACHE_LIMIT + 1; id++) {
+        getItemInfo(fakeItem(id, { title: `T${id}` }).item);
+      }
+      // id 1 是最旧条目，写入第 ITEM_INFO_CACHE_LIMIT+1 条时被淘汰 →
+      // 用同 id 的新 item 再取会重新计算，而不是命中旧缓存。
+      assert.equal(
+        getItemInfo(fakeItem(1, { title: "One again" }).item).title,
+        "One again",
+      );
+    });
+
+    it("refreshes the LRU order on a cache hit", function () {
+      for (let id = 1; id <= ITEM_INFO_CACHE_LIMIT; id++) {
+        getItemInfo(fakeItem(id, { title: `T${id}` }).item);
+      }
+      // 命中 id 1 会把它 delete+set 到队尾（最近使用），id 2 变成最旧。
+      assert.equal(getItemInfo(fakeItem(1, { title: "hit" }).item).title, "T1");
+      // 再写入一条超限：被淘汰的应是 id 2，id 1 必须存活。
+      getItemInfo(fakeItem(ITEM_INFO_CACHE_LIMIT + 1, { title: "new" }).item);
+      assert.equal(getItemInfo(fakeItem(1, { title: "hit" }).item).title, "T1");
+      assert.equal(
+        getItemInfo(fakeItem(2, { title: "evicted" }).item).title,
+        "evicted",
+      );
     });
   });
 

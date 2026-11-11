@@ -6,7 +6,9 @@ import {
   assignItemToCategory,
   cleanStaleTabIds,
   createCategorySnapshot,
+  createDefaultData,
   deleteCategory,
+  findItemIdForTab,
   insertItemsIntoCategoryAt,
   insertUncategorizedItemsAt,
   loadData,
@@ -42,7 +44,6 @@ import {
   getLastReadItemIds,
   getItemReadTimes,
 } from "./itemTracker";
-import { isReaderRestoreInProgress } from "./orderSyncControl";
 import {
   addSavedCategory,
   deleteSavedCategory,
@@ -82,7 +83,6 @@ const PREF_NAMESPACE_CAT = config.prefsPrefix;
 
 let _data: VerticalTabsData | null = null;
 let _lastAddCatTime = 0;
-let _syncingFromNative = false;
 
 interface CategoryHandlers {
   add: EventListener;
@@ -93,7 +93,6 @@ interface CategoryHandlers {
   context: EventListener;
   reorder: EventListener;
   reorderCat: EventListener;
-  rename: EventListener;
   delete: EventListener;
   color: EventListener;
   toggleCollapse: EventListener;
@@ -106,7 +105,6 @@ interface CategoryHandlers {
   showHelpDialog: EventListener;
   importCategory: EventListener;
   openPreferences: EventListener;
-  nativeOrderChanged: EventListener;
   forceReload: EventListener;
 }
 
@@ -797,9 +795,11 @@ function handleReorderItem(event: Event): void {
     before: boolean;
   };
 
-  // Find itemId: first from categories, fallback to OpenedPDFs (uncategorized)
-  let movedItemId = _data?.categories.find((c) => c.tabIds.includes(tabId))
-    ?.itemIds[0];
+  // Find itemId: first from categories, fallback to OpenedPDFs (uncategorized).
+  // Must use the pair at the tab's own index; `itemIds[0]` belongs to the first
+  // row, so moving/reordering any other row used to persist a wrong
+  // tabId <-> itemId pair (wrong item title/icon after a restart).
+  let movedItemId = _data ? findItemIdForTab(_data, tabId) : undefined;
   if (!movedItemId) {
     const pdf = getOpenedPDFs().find((p) => p.tabId === tabId);
     movedItemId = pdf?.itemId;
@@ -885,7 +885,6 @@ function cleanupOldCategoryHandlers(doc: Document): void {
   doc.removeEventListener("vertical-tabs:assign-item", old.assign);
   doc.removeEventListener("vertical-tabs:category-context", old.context);
   doc.removeEventListener("vertical-tabs:reorder-item", old.reorder);
-  doc.removeEventListener("vertical-tabs:category-context-rename", old.rename);
   doc.removeEventListener("vertical-tabs:category-context-delete", old.delete);
   doc.removeEventListener("vertical-tabs:category-context-color", old.color);
   doc.removeEventListener("vertical-tabs:reorder-categories", old.reorderCat);
@@ -911,10 +910,6 @@ function cleanupOldCategoryHandlers(doc: Document): void {
     "vertical-tabs:open-preferences",
     old.openPreferences,
   );
-  doc.removeEventListener(
-    "vertical-tabs:native-order-changed",
-    old.nativeOrderChanged,
-  );
   doc.removeEventListener("vertical-tabs:force-reload", old.forceReload);
   delete (doc as any)[HANDLERS_KEY];
 }
@@ -924,15 +919,6 @@ export async function initCategoryManager(doc: Document): Promise<void> {
   loadLastReadTimes(_data.lastReadTimes ?? {});
 
   cleanupOldCategoryHandlers(doc);
-
-  const renameHandler: EventListener = ((e: CustomEvent) => {
-    const { categoryId, newName } = e.detail as {
-      categoryId: string;
-      newName: string;
-    };
-    _data = renameCategory(_data!, categoryId, newName);
-    void persist(doc);
-  }) as EventListener;
 
   const deleteHandler: EventListener = ((e: CustomEvent) => {
     const { categoryId } = e.detail as { categoryId: string };
@@ -1004,55 +990,6 @@ export async function initCategoryManager(doc: Document): Promise<void> {
     );
   }) as EventListener;
 
-  const nativeOrderChangedHandler: EventListener = ((e: CustomEvent) => {
-    if (_syncingFromNative || isReaderRestoreInProgress()) return;
-    const { nativeOrder } = (e.detail || {}) as {
-      nativeOrder?: string[];
-    };
-    if (!nativeOrder || !_data) return;
-
-    const sorted = [..._data.categories].sort((a, b) => a.order - b.order);
-    const expected: string[] = [];
-    for (const cat of sorted) {
-      for (const tabId of cat.tabIds) {
-        if (tabId) expected.push(tabId);
-      }
-    }
-    for (const tabId of _data.uncategorizedOrder) {
-      if (tabId) expected.push(tabId);
-    }
-
-    if (
-      nativeOrder.length === expected.length &&
-      nativeOrder.every((id, i) => id === expected[i])
-    )
-      return;
-
-    _syncingFromNative = true;
-    try {
-      const newOrder = nativeOrder.filter(
-        (id) =>
-          _data!.categories.some((c) => c.tabIds.includes(id)) ||
-          _data!.uncategorizedOrder.includes(id),
-      );
-
-      _data = {
-        ..._data!,
-        categories: _data!.categories.map((cat) => ({
-          ...cat,
-          tabIds: newOrder.filter((id) => cat.tabIds.includes(id)),
-        })),
-        uncategorizedOrder: newOrder.filter((id) =>
-          _data!.uncategorizedOrder.includes(id),
-        ),
-      };
-
-      void persist(doc);
-    } finally {
-      _syncingFromNative = false;
-    }
-  }) as EventListener;
-
   const forceReloadHandler: EventListener = (async () => {
     _data = await loadData();
     dispatchDataChanged(doc);
@@ -1067,7 +1004,6 @@ export async function initCategoryManager(doc: Document): Promise<void> {
     context: handleCategoryContext,
     reorder: handleReorderItem,
     reorderCat: reorderCategoriesHandler,
-    rename: renameHandler,
     delete: deleteHandler,
     color: colorHandler,
     toggleCollapse: handleToggleCollapsed,
@@ -1083,7 +1019,6 @@ export async function initCategoryManager(doc: Document): Promise<void> {
     showHelpDialog: handleShowHelpDialog,
     importCategory: handleImportCategory,
     openPreferences: handleOpenPreferences,
-    nativeOrderChanged: nativeOrderChangedHandler,
     forceReload: forceReloadHandler,
   };
 
@@ -1100,10 +1035,6 @@ export async function initCategoryManager(doc: Document): Promise<void> {
   doc.addEventListener("vertical-tabs:assign-item", handlers.assign);
   doc.addEventListener("vertical-tabs:category-context", handlers.context);
   doc.addEventListener("vertical-tabs:reorder-item", handlers.reorder);
-  doc.addEventListener(
-    "vertical-tabs:category-context-rename",
-    handlers.rename,
-  );
   doc.addEventListener(
     "vertical-tabs:category-context-delete",
     handlers.delete,
@@ -1139,11 +1070,6 @@ export async function initCategoryManager(doc: Document): Promise<void> {
   );
 
   doc.addEventListener(
-    "vertical-tabs:native-order-changed",
-    handlers.nativeOrderChanged,
-  );
-
-  doc.addEventListener(
     "vertical-tabs:request-sync-order",
     handlers.requestSync,
   );
@@ -1163,25 +1089,16 @@ export function destroyCategoryManager(doc: Document): void {
 }
 
 export function getData(): VerticalTabsData {
-  return (
-    _data ?? {
-      version: 1,
-      categories: [],
-      uncategorizedOrder: [],
-      uncategorizedItemIds: [],
-      lastReadTimes: {},
-    }
-  );
+  return _data ?? createDefaultData();
 }
 
 export function cleanupStaleTabIds(doc?: Document): void {
   if (!_data) return;
   const liveTabIds = new Set(getLiveOpenTabIds(doc).filter((id) => id));
-  const cleaned = cleanStaleTabIds(_data, liveTabIds);
-  if (cleaned !== _data) {
-    _data = cleaned;
-    void persist(doc ?? getMainWindows()[0]?.document);
-  }
+  // cleanStaleTabIds always returns a new object, so the cleaned result is
+  // always committed (and persisted) here.
+  _data = cleanStaleTabIds(_data, liveTabIds);
+  void persist(doc ?? getMainWindows()[0]?.document);
 }
 
 export function restoreCategoriesAtStartup(doc?: Document): void {
@@ -1213,8 +1130,10 @@ const DEFAULT_COLORS = [
 ];
 
 export function getCategoryColors(): string[] {
+  // `true` = absolute pref name (real branch written by the prefs UI handler).
   const prefs = Zotero.Prefs.get(
     `${PREF_NAMESPACE_CAT}.verticalTabs.categoryColors`,
+    true,
   ) as string | undefined;
   if (prefs) {
     const custom = prefs

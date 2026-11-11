@@ -95,8 +95,6 @@ vertical-tabs-remove-from-category = Remove from Category
 vertical-tabs-authors = Authors
 vertical-tabs-year = Year
 vertical-tabs-journal = Journal
-vertical-tabs-tags = Tags
-vertical-tabs-thumbnail-error = Thumbnail unavailable
 
 # Vertical Tabs — Search / Buttons / Menus
 vertical-tabs-search-placeholder = Search

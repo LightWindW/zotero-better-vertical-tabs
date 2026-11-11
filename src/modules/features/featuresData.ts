@@ -7,7 +7,7 @@
  */
 
 import rawFeatures from "./features.json";
-import { PLUGIN_VERSION } from "../update/versionInfo";
+import { compareVersionDesc } from "../utils/version";
 
 export type FeatureEntryType = "paragraph" | "bullet" | "image";
 
@@ -27,18 +27,8 @@ export interface FeatureVersion {
 
 const DATA = rawFeatures as unknown as { versions: FeatureVersion[] };
 
-export { PLUGIN_VERSION };
-
 export function getFeatureVersions(): FeatureVersion[] {
   return DATA.versions;
-}
-
-function compareVersionDesc(a: string, b: string): number {
-  try {
-    return Zotero.Utilities.semverCompare(b, a);
-  } catch {
-    return b.localeCompare(a);
-  }
 }
 
 /** 按版本号从新到旧排序（数据文件按 md 顺序存，展示时统一排序）。 */

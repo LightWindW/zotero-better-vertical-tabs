@@ -16,6 +16,7 @@
 
 import { SIDEBAR_ID } from "./sidebar";
 import { getZoteroTabs } from "../track/itemTracker";
+import { createEl } from "../render/dom";
 
 const BLOCK_CLASS = "vertical-tabs-home-block";
 const BTN_CLASS = "vertical-tabs-home-btn";
@@ -26,15 +27,6 @@ const LIBRARY_TAB_ID = "zotero-pane";
 const ANIMATION_MS = 300;
 
 const animState = new WeakMap<HTMLElement, number>();
-
-function createEl(doc: Document, tag: string, className: string): HTMLElement {
-  const el = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    tag,
-  ) as HTMLElement;
-  el.className = className;
-  return el;
-}
 
 function getSidebarEl(doc: Document): HTMLElement | null {
   return doc.getElementById(SIDEBAR_ID) as HTMLElement | null;

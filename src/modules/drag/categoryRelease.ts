@@ -18,23 +18,17 @@
  * category occupies that gap, so every sibling keeps its visual position —
  * the only change is the moved category appearing.
  *
- * Mirrors the mark/consume pattern of drag/dropOutlineFade.ts.
+ * The mark/consume machinery lives in ../render/oneShotMark.ts.
  */
 
 import { toggleCategoryCollapseAnimated } from "../render/categoryCollapse";
+import { createDocMark } from "../render/oneShotMark";
 import {
   resetCategoryGapPreview,
   spawnGapIndicatorFadeOut,
 } from "./categoryGapPreview";
 
-const RELEASE_KEY = "__vtCategoryRelease";
-const STALE_TIMEOUT_KEY = "__vtCategoryReleaseStaleTimeout";
-/**
- * A mark is meant to be consumed by the very next re-render. If no render
- * follows, expire it so a later unrelated render cannot replay a stale
- * release on an arbitrary category.
- */
-const STALE_TIMEOUT_MS = 2000;
+const ANIMATION_TIMER_KEY = "__vtCategoryReleaseAnimationTimer";
 const HEADER_FADE_MS = 300;
 
 export interface CategoryReleaseInfo {
@@ -42,37 +36,32 @@ export interface CategoryReleaseInfo {
   wasCollapsed: boolean;
 }
 
-function clearStaleTimeout(doc: Document): void {
+const releaseMark = createDocMark<CategoryReleaseInfo>({
+  key: "__vtCategoryRelease",
+  staleMs: 2000,
+});
+
+/** Cancel the pending header-fade timer (a later release supersedes it). */
+function clearAnimationTimer(doc: Document): void {
   const win = doc.defaultView;
-  const existing = (doc as any)[STALE_TIMEOUT_KEY] as number | undefined;
+  const existing = (doc as any)[ANIMATION_TIMER_KEY] as number | undefined;
   if (existing !== undefined && win) {
     win.clearTimeout(existing);
   }
-  delete (doc as any)[STALE_TIMEOUT_KEY];
+  delete (doc as any)[ANIMATION_TIMER_KEY];
 }
 
 export function markCategoryRelease(
   doc: Document,
   info: CategoryReleaseInfo,
 ): void {
-  clearStaleTimeout(doc);
-  (doc as any)[RELEASE_KEY] = info;
-  const win = doc.defaultView;
-  if (win) {
-    (doc as any)[STALE_TIMEOUT_KEY] = win.setTimeout(() => {
-      delete (doc as any)[RELEASE_KEY];
-      delete (doc as any)[STALE_TIMEOUT_KEY];
-    }, STALE_TIMEOUT_MS);
-  }
+  releaseMark.mark(doc, info);
 }
 
 export function consumeCategoryRelease(
   doc: Document,
 ): CategoryReleaseInfo | null {
-  const info = (doc as any)[RELEASE_KEY] as CategoryReleaseInfo | undefined;
-  delete (doc as any)[RELEASE_KEY];
-  clearStaleTimeout(doc);
-  return info ?? null;
+  return releaseMark.consume(doc);
 }
 
 /**
@@ -108,13 +97,27 @@ export function playCategoryRelease(
   el.style.transition = "opacity 0.3s ease";
   el.style.opacity = "1";
 
-  doc.defaultView?.setTimeout(() => {
-    if (!el.isConnected) return;
-    el.style.transition = "";
-    el.style.opacity = "";
-    if (!info.wasCollapsed) {
-      // Then smoothly expand to the persisted (expanded) state.
-      toggleCategoryCollapseAnimated(doc, el);
-    }
-  }, HEADER_FADE_MS);
+  clearAnimationTimer(doc);
+  const win = doc.defaultView;
+  if (win) {
+    (doc as any)[ANIMATION_TIMER_KEY] = win.setTimeout(() => {
+      delete (doc as any)[ANIMATION_TIMER_KEY];
+      if (!el.isConnected) return;
+      el.style.transition = "";
+      el.style.opacity = "";
+      if (!info.wasCollapsed) {
+        // Then smoothly expand to the persisted (expanded) state.
+        toggleCategoryCollapseAnimated(doc, el);
+      }
+    }, HEADER_FADE_MS);
+  }
+}
+
+/**
+ * Window-teardown cleanup: drop the release mark, its stale timer and any
+ * pending header-fade timer so a closed window cannot keep them alive.
+ */
+export function destroyCategoryRelease(doc: Document): void {
+  clearAnimationTimer(doc);
+  releaseMark.clear(doc);
 }

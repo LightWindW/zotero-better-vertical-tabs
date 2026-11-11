@@ -1,0 +1,267 @@
+import { SIDEBAR_ID } from "./tokens";
+
+/** Auto-split section 4/7 of the sidebar stylesheet. */
+export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Extra field ("其他") for PDF reader tabs */
+    #${SIDEBAR_ID} .vertical-tabs-item-extra {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 11px;
+      color: var(--material-text-muted, #666);
+    }
+
+    /* Separator between extra and meta in PDF reader tabs */
+    #${SIDEBAR_ID} .vertical-tabs-extra-separator {
+      border-bottom: 0.5px solid #DBDBDB;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-empty {
+      padding: 12px 12px;
+      text-align: center;
+      color: var(--material-text-muted, #888);
+      font-size: 12px;
+      /* 展开/折叠动画期间侧栏变窄时保持一行，不换行（淡入淡出不变）。 */
+      min-width: 0;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Separator line between categories and uncategorized items */
+    #${SIDEBAR_ID} .vertical-tabs-separator {
+      height: 1px;
+      margin: 4px 12px;
+      background: #DBDBDB;
+      /* Must slide with the category-reorder gap shift like every other
+         container child. */
+      transition: transform 0.2s ease-out;
+    }
+
+    /* Home button block: shown at the top of the sidebar while the native
+       tab bar is hidden. */
+    #${SIDEBAR_ID} .vertical-tabs-home-block {
+      flex: 0 0 auto;
+      position: relative;
+      z-index: 2;
+      overflow: hidden;
+      box-sizing: border-box;
+      background: var(--material-sidepane, #f5f5f5);
+      transition: height 0.3s ease, opacity 0.3s ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      /* Fixed 36px content height + 4px margin all around — matches the tab
+         row geometry exactly (36 + 8 = 44px total) so the hover/active
+         highlight is the same inset rounded rectangle as tab rows.
+         Intentionally NOT following the tab-height preference. */
+      height: 36px;
+      margin: 4px;
+      padding: 4px 12px 4px 9px;
+      cursor: pointer;
+      gap: 8px;
+      position: relative;
+      border-radius: 5px;
+      box-sizing: border-box;
+      /* Same cross-fade as tab rows: switching between a reader tab and the
+         library moves .active between the row and this button. margin
+         transitions too, for smooth strip <-> expanded switches. */
+      transition: padding 0.2s ease-out, gap 0.2s ease-out, margin 0.2s ease-out, background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn:hover {
+      background: var(--material-hover, rgba(0, 0, 0, 0.04));
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.active {
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.active:hover {
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn-icon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: margin 0.2s ease-out;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn-title {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-separator {
+      height: 1px;
+      margin: 4px 12px;
+      background: #DBDBDB;
+    }
+
+    /* Drop zone: area below categories for removing items from categories */
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone {
+      flex: 1;
+      min-height: 32px;
+      padding: 4px 0;
+      transition: background 0.3s ease, outline-color 0.3s ease, transform 0.2s ease-out;
+      outline: 1px dashed transparent;
+      outline-offset: -1px;
+      position: relative;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-zone-preview {
+      min-height: var(--vt-category-preview-height, 32px);
+      transition: min-height 0.45s ease-out, background 0.3s ease, outline-color 0.3s ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.vertical-tabs-drop-zone-empty {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100%;
+      /* 展开/折叠动画期间侧栏变窄：空列表文案保持一行，不跟随宽度换行。 */
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.drag-over {
+      outline-color: #999;
+    }
+
+    /* Quick-create-category drop zone pinned above the categories container.
+       The element is collapsed (height 0, invisible) by default; the
+       newCategoryDrop module drives inline height/opacity through these
+       transitions to expand/collapse it smoothly. */
+    #${SIDEBAR_ID} .vertical-tabs-new-category-zone {
+      flex: 0 0 auto;
+      overflow: hidden;
+      height: 0;
+      opacity: 0;
+      transition: height 0.3s ease, opacity 0.3s ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-new-category-inner {
+      box-sizing: border-box;
+      height: 32px;
+      margin: 2px 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: #6C6C6C;
+      outline: 1px dashed #999;
+      outline-offset: -1px;
+      border-radius: 4px;
+      user-select: none;
+      overflow: hidden;
+    }
+
+    /* Fade the label with the rest of the content in the 35px collapsed
+       sidebar (same mechanism as item titles). */
+    #${SIDEBAR_ID} .vertical-tabs-new-category-inner span {
+      opacity: var(--vt-content-opacity, 1);
+      transition: opacity 0.15s ease;
+      white-space: nowrap;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-preview-empty,
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-preview-top-gap {
+      position: relative;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone::before {
+      content: "";
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      top: var(--vt-drop-indicator-top-offset, 50%);
+      transform: translateY(-50%);
+      height: 2px;
+      background: #42614D;
+      border-radius: 1px;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-preview-empty::before,
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-preview-top-gap::before {
+      opacity: 1;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-items.vt-drop-preview-top-gap {
+      position: relative;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-items::before {
+      content: "";
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      top: var(--vt-drop-indicator-top-offset, 50%);
+      transform: translateY(-50%);
+      height: 2px;
+      background: #42614D;
+      border-radius: 1px;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-items.vt-drop-preview-top-gap::before {
+      opacity: 1;
+    }
+
+    /* Collapsed (floating, not expanded): icon-only layout */
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-header {
+      padding: 6px 0;
+    }
+
+    /* macOS traffic lights overlap the sidebar's top edge after the native
+       tab bar is hidden. Reserve 30px of space above controls. */
+    #${SIDEBAR_ID}.vertical-tabs-macos-native-tabbar-hidden .vertical-tabs-header {
+      margin-top: 30px;
+    }
+
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-search,
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-more-btn {
+      pointer-events: none;
+    }
+
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-pin-btn {
+      margin-left: 5px;
+      margin-right: 5px;
+    }
+
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-category-header {
+      padding: 4px 0 4px 10px;
+      gap: 0;
+    }
+
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-chevron {
+      margin-left: 0;
+      margin-right: 0;
+    }
+`;

@@ -11,29 +11,31 @@
  *   列出来”）
  *
  * 失败时调用方回退到内置数据（`getFeatureVersions` + 当前版本 + 缓存最新版）。
+ * 10 分钟缓存 + 失败 60s 冷却 + 在途请求去重由 `../remote/githubRemote` 统一
+ * 提供。
  */
 
 import { getFeatureVersions, sortFeatureVersions } from "./featuresData";
 import type { FeatureEntry, FeatureVersion } from "./featuresData";
 import { PLUGIN_VERSION, getCachedStatus } from "../update/versionInfo";
+import {
+  GITHUB_API_BASE,
+  REMOTE_CACHE_TTL_MS,
+  REMOTE_FAILURE_COOLDOWN_MS,
+  createCachedLoader,
+  fetchGithubJson,
+  fetchGithubRaw,
+} from "../remote/githubRemote";
 
-const REPO = "LightWindW/zotero-better-vertical-tabs";
-const BRANCH = "main";
-const API_BASE = `https://api.github.com/repos/${REPO}`;
 const FEATURES_MD_PATH = "doc/features.md";
 const TRANSLATIONS_PATH = "src/modules/features/translations.json";
-const RELEASES_API = `${API_BASE}/releases?per_page=100`;
-const CACHE_TTL_MS = 10 * 60 * 1000;
-const FAILURE_COOLDOWN_MS = 60 * 1000;
+const RELEASES_API = `${GITHUB_API_BASE}/releases?per_page=100`;
 
 interface TranslationEntry {
   en?: string;
   es?: string;
 }
 type TranslationTable = Record<string, TranslationEntry>;
-
-let cache: { at: number; versions: FeatureVersion[] } | null = null;
-let lastFailureAt = 0;
 
 /** 同步兜底：内置数据 + 当前版本 + 缓存的最新版本。 */
 export function getLocalFeatureVersionsForAll(): FeatureVersion[] {
@@ -51,22 +53,25 @@ export function getLocalFeatureVersionsForAll(): FeatureVersion[] {
   return sortFeatureVersions([...byVersion.values()]);
 }
 
+const loadRemoteFeatureVersionsCached = createCachedLoader<FeatureVersion[]>({
+  ttlMs: REMOTE_CACHE_TTL_MS,
+  cooldownMs: REMOTE_FAILURE_COOLDOWN_MS,
+  load: fetchRemoteFeatureVersions,
+});
+
 /**
  * 拉取远程数据：md + 翻译表 + releases 版本列表。
  * 失败（网络/接口/格式）时 reject，调用方回退本地数据。
  */
-export async function loadRemoteFeatureVersions(): Promise<FeatureVersion[]> {
-  if (cache && Date.now() - cache.at < CACHE_TTL_MS) {
-    return cache.versions;
-  }
-  if (Date.now() - lastFailureAt < FAILURE_COOLDOWN_MS) {
-    throw new Error("remote-fetch-cooldown");
-  }
+export function loadRemoteFeatureVersions(): Promise<FeatureVersion[]> {
+  return loadRemoteFeatureVersionsCached();
+}
 
+async function fetchRemoteFeatureVersions(): Promise<FeatureVersion[]> {
   try {
     const [mdText, translations, releaseTags] = await Promise.all([
-      fetchRepoText(FEATURES_MD_PATH),
-      fetchRepoText(TRANSLATIONS_PATH)
+      fetchGithubRaw(FEATURES_MD_PATH),
+      fetchGithubRaw(TRANSLATIONS_PATH)
         .then((raw) => parseTranslations(raw))
         .catch(() => ({}) as TranslationTable),
       fetchReleaseTags().catch(() => [] as string[]),
@@ -85,41 +90,17 @@ export async function loadRemoteFeatureVersions(): Promise<FeatureVersion[]> {
       byVersion.set(PLUGIN_VERSION, { version: PLUGIN_VERSION, entries: [] });
     }
 
-    const versions = sortFeatureVersions([...byVersion.values()]);
-    cache = { at: Date.now(), versions };
-    return versions;
+    return sortFeatureVersions([...byVersion.values()]);
   } catch (error) {
-    lastFailureAt = Date.now();
     ztoolkit.log("Failed to load remote feature notes:", error);
     throw error;
   }
 }
 
-async function fetchRepoText(repoPath: string): Promise<string> {
-  const xhr = await Zotero.HTTP.request(
-    "GET",
-    `${API_BASE}/contents/${repoPath}?ref=${BRANCH}`,
-    {
-      timeout: 10000,
-      noCache: true,
-      errorDelayMax: 0,
-      headers: { Accept: "application/vnd.github.raw" },
-    },
-  );
-  const text = xhr.responseText;
-  if (!text) throw new Error(`empty remote file: ${repoPath}`);
-  return text;
-}
-
 async function fetchReleaseTags(): Promise<string[]> {
-  const xhr = await Zotero.HTTP.request("GET", RELEASES_API, {
-    responseType: "json",
-    timeout: 10000,
-    noCache: true,
-    errorDelayMax: 0,
-    headers: { Accept: "application/vnd.github+json" },
-  });
-  const data = xhr.response as { tag_name?: unknown; draft?: unknown }[] | null;
+  const data = await fetchGithubJson<
+    { tag_name?: unknown; draft?: unknown }[] | null
+  >(RELEASES_API, { errorDelayMax: 0 });
   if (!Array.isArray(data)) return [];
   const tags: string[] = [];
   for (const release of data) {

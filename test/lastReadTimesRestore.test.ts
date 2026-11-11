@@ -3,6 +3,8 @@ import {
   getLastReadTimes,
   getLastReadItemIds,
   getItemReadTimes,
+  getLastReadTimesSnapshot,
+  flushPendingLastReadTimesSave,
   matchLastReadTime,
   removeTabsFromTrackingSilently,
   getOpenedPDFs,
@@ -161,6 +163,22 @@ describe("lastReadTimes restart survival", function () {
     applyLastReadTimesToOpenedPDFs();
   }
 
+  /**
+   * 启动流程后为 item 1 再开一个标签，制造「同一 item 两个 tab」的场景。
+   * oldT1 走启动迁移拿到 T1，duplicate 是启动完成后新打开的重复标签。
+   */
+  async function openDuplicateOfItem1(): Promise<void> {
+    seedFile();
+    const data = await loadData();
+    loadLastReadTimes(data.lastReadTimes);
+    loadStartupReadTimeCandidates(data);
+    liveTabs.push({ id: "oldT1", itemID: 1 });
+    await refreshOpenedPDFs();
+    markStartupRestoreDone();
+    liveTabs.push({ id: "duplicate", itemID: 1 });
+    await scanOpenedTabs();
+  }
+
   it("migration restores stored times onto session-restored (new) tabIds", async function () {
     seedFile();
     liveTabs.push({ id: "newT1", itemID: 1 }, { id: "newT2", itemID: 2 });
@@ -250,10 +268,14 @@ describe("lastReadTimes restart survival", function () {
     setLastReadTime("duplicate", NOW);
     assert.equal(openedAtOf("newT1"), NOW);
     removeTabsFromTrackingSilently(["newT1"]);
+    // Close paths are debounced (batch closes share one disk write); flush the
+    // pending write the same way shutdown/unload does before reading the file.
+    flushPendingLastReadTimesSave();
     let data = await loadData();
     assert.equal(data.itemReadTimes?.[1], NOW);
     assert.notProperty(data.lastReadTimes, "newT1");
     removeTabsFromTrackingSilently(["duplicate"]);
+    flushPendingLastReadTimesSave();
     data = await loadData();
     assert.notProperty(data.itemReadTimes ?? {}, "1");
     assert.notProperty(data.lastReadTimes, "duplicate");
@@ -379,5 +401,67 @@ describe("lastReadTimes restart survival", function () {
     loadLastReadTimes(data.lastReadTimes);
     assert.equal(getLastReadTimes()["newT1"], T1);
     assert.equal(getLastReadTimes()["newT2"], T2);
+  });
+
+  it("propagates a selection to the other tab of the same item", async function () {
+    await openDuplicateOfItem1();
+
+    setLastReadTime("oldT1", NOW);
+
+    const snapshot = getLastReadTimesSnapshot();
+    assert.equal(openedAtOf("duplicate"), NOW);
+    assert.equal(snapshot.lastReadTimes["duplicate"], NOW);
+    assert.equal(snapshot.lastReadItemIds["duplicate"], 1);
+    assert.equal(snapshot.itemReadTimes[1], NOW);
+    assert.equal(matchLastReadTime(1), NOW);
+  });
+
+  it("closing one tab of an item keeps the shared item time", async function () {
+    await openDuplicateOfItem1();
+    setLastReadTime("oldT1", NOW);
+
+    removeTabsFromTrackingSilently(["oldT1"]);
+    const snapshot = getLastReadTimesSnapshot();
+    assert.notProperty(snapshot.lastReadTimes, "oldT1");
+    assert.notProperty(snapshot.lastReadItemIds, "oldT1");
+    assert.equal(snapshot.lastReadTimes["duplicate"], NOW);
+    assert.equal(snapshot.lastReadItemIds["duplicate"], 1);
+    assert.equal(snapshot.itemReadTimes[1], NOW);
+
+    flushPendingLastReadTimesSave();
+    const persisted = await loadData();
+    assert.notProperty(persisted.lastReadTimes, "oldT1");
+    assert.equal(persisted.itemReadTimes?.[1], NOW);
+
+    // 最后一个指向该 item 的标签关闭后，item 级记录才被清掉。
+    removeTabsFromTrackingSilently(["duplicate"]);
+    const after = getLastReadTimesSnapshot();
+    assert.notProperty(after.lastReadTimes, "duplicate");
+    assert.notProperty(after.itemReadTimes, "1");
+  });
+
+  it("startup migration keeps the three lastReadTimes maps consistent", async function () {
+    seedFile();
+    liveTabs.push({ id: "newT1", itemID: 1 }, { id: "newT2", itemID: 2 });
+    await runStartupFlow();
+
+    const snapshot = getLastReadTimesSnapshot();
+    assert.deepEqual(snapshot.lastReadTimes, { newT1: T1, newT2: T2 });
+    assert.deepEqual(snapshot.lastReadItemIds, { newT1: 1, newT2: 2 });
+    assert.deepEqual(snapshot.itemReadTimes, { 1: T1, 2: T2 });
+    for (const tabId of Object.keys(snapshot.lastReadTimes)) {
+      const itemId = snapshot.lastReadItemIds[tabId];
+      const time = snapshot.lastReadTimes[tabId];
+      assert.equal(snapshot.itemReadTimes[itemId], time);
+    }
+
+    // 快照必须是浅拷贝：改它不得影响内部状态。
+    snapshot.lastReadTimes["newT1"] = 0;
+    snapshot.lastReadItemIds["newT1"] = 99;
+    snapshot.itemReadTimes[1] = 0;
+    const fresh = getLastReadTimesSnapshot();
+    assert.equal(fresh.lastReadTimes["newT1"], T1);
+    assert.equal(fresh.lastReadItemIds["newT1"], 1);
+    assert.equal(fresh.itemReadTimes[1], T1);
   });
 });

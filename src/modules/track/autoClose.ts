@@ -2,50 +2,29 @@
  * Auto-close tabs that haven't been read for a configurable number of days.
  */
 import { config } from "../../../package.json";
+import { getBoolPref, getIntPref } from "../../utils/prefs";
+import { createPeriodicTask } from "./periodicTask";
 import { getOpenedPDFs, getSelectedTabId, getZoteroTabs } from "./itemTracker";
 import { getData } from "./categoryManager";
 
 const PREF_NAMESPACE = config.prefsPrefix;
 const CHECK_INTERVAL_MS = 10 * 60 * 1000; // 10 minutes
 
-let _intervalId: ReturnType<typeof setInterval> | null = null;
-let _enabledObserverID: symbol | null = null;
-let _daysObserverID: symbol | null = null;
-let _protectCategorizedObserverID: symbol | null = null;
-
 function vtLog(msg: string): void {
   Zotero.logError(new Error("[BVT-autoClose] " + msg));
 }
 
-function getPrefBool(name: string, defaultValue: boolean): boolean {
-  return (
-    (Zotero.Prefs.get(`${PREF_NAMESPACE}.${name}`, true) as
-      | boolean
-      | undefined) ?? defaultValue
-  );
-}
-
-function getPrefInt(name: string, defaultValue: number): number {
-  const raw = Zotero.Prefs.get(`${PREF_NAMESPACE}.${name}`, true);
-  if (typeof raw === "number") return raw;
-  if (typeof raw === "string") {
-    const parsed = parseInt(raw, 10);
-    if (!Number.isNaN(parsed)) return parsed;
-  }
-  return defaultValue;
-}
-
 function isEnabled(): boolean {
-  return getPrefBool("verticalTabs.autoCloseEnabled", false);
+  return getBoolPref("verticalTabs.autoCloseEnabled", false);
 }
 
 function getDays(): number {
-  const days = getPrefInt("verticalTabs.autoCloseDays", 7);
+  const days = getIntPref("verticalTabs.autoCloseDays", 7);
   return Math.max(1, Math.min(365, days));
 }
 
 function protectCategorizedTabs(): boolean {
-  return getPrefBool("verticalTabs.protectCategorizedTabs", true);
+  return getBoolPref("verticalTabs.protectCategorizedTabs", true);
 }
 
 function closeTab(tabId: string): void {
@@ -88,80 +67,21 @@ function runAutoClose(): void {
   }
 }
 
-function startTimer(): void {
-  stopTimer();
-  _intervalId = setInterval(() => {
-    runAutoClose();
-  }, CHECK_INTERVAL_MS);
-}
-
-function stopTimer(): void {
-  if (_intervalId !== null) {
-    clearInterval(_intervalId);
-    _intervalId = null;
-  }
-}
-
-function updateTimerState(): void {
-  if (isEnabled()) {
-    startTimer();
-  } else {
-    stopTimer();
-  }
-}
+const task = createPeriodicTask({
+  enabledPref: `${PREF_NAMESPACE}.verticalTabs.autoCloseEnabled`,
+  rerunPrefs: [
+    `${PREF_NAMESPACE}.verticalTabs.autoCloseDays`,
+    `${PREF_NAMESPACE}.verticalTabs.protectCategorizedTabs`,
+  ],
+  intervalMs: CHECK_INTERVAL_MS,
+  isEnabled,
+  run: runAutoClose,
+});
 
 export function initAutoClose(): void {
-  // Initial cleanup on startup if enabled
-  if (isEnabled()) {
-    runAutoClose();
-    startTimer();
-  }
-
-  if (!_enabledObserverID) {
-    _enabledObserverID = Zotero.Prefs.registerObserver(
-      `${PREF_NAMESPACE}.verticalTabs.autoCloseEnabled`,
-      () => {
-        if (isEnabled()) {
-          runAutoClose();
-        }
-        updateTimerState();
-      },
-    );
-  }
-
-  if (!_daysObserverID) {
-    _daysObserverID = Zotero.Prefs.registerObserver(
-      `${PREF_NAMESPACE}.verticalTabs.autoCloseDays`,
-      () => {
-        if (isEnabled()) {
-          runAutoClose();
-        }
-      },
-    );
-  }
-
-  if (!_protectCategorizedObserverID) {
-    _protectCategorizedObserverID = Zotero.Prefs.registerObserver(
-      `${PREF_NAMESPACE}.verticalTabs.protectCategorizedTabs`,
-      () => {
-        if (isEnabled()) runAutoClose();
-      },
-    );
-  }
+  task.init();
 }
 
 export function destroyAutoClose(): void {
-  stopTimer();
-  if (_enabledObserverID) {
-    Zotero.Prefs.unregisterObserver(_enabledObserverID);
-    _enabledObserverID = null;
-  }
-  if (_daysObserverID) {
-    Zotero.Prefs.unregisterObserver(_daysObserverID);
-    _daysObserverID = null;
-  }
-  if (_protectCategorizedObserverID) {
-    Zotero.Prefs.unregisterObserver(_protectCategorizedObserverID);
-    _protectCategorizedObserverID = null;
-  }
+  task.destroy();
 }

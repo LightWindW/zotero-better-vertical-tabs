@@ -4,7 +4,7 @@
  * 技术约束（仓库既有事实，勿改成 pointer events / WAAPI / HTML5 DnD）：
  * - 插件跑在 Cu.Sandbox，rAF 必须走 `win.requestAnimationFrame`；
  * - 仓库拖拽先例是 mousedown/mousemove/mouseup（Reader 沙盒直接禁了 HTML5
- *   DnD，见 drag/dragState.ts 顶部注释）；
+ *   DnD）；
  * - 所有补间走 CSS transition：位移 200ms MOTION_EASING（cubic-bezier(0.3,
  *   0.25, 0.2, 1)，起始斜率非 0）+ 浮影飞行 220ms 同曲线；落位后浮影 110ms 淡出收尾。
  *

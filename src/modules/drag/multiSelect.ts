@@ -14,16 +14,18 @@
  */
 
 import { getCategoriesContainer } from "../sidebar/sidebar";
+import { createDocMark } from "../render/oneShotMark";
+import { findRowsByTabIds } from "./findRowsByTabIds";
 
 const STATE_KEY = "__vtMultiSelectState";
-const FADE_OUT_KEY = "__vtSelectionFadeOutIds";
-const FADE_OUT_STALE_KEY = "__vtSelectionFadeOutStaleTimeout";
 /**
- * How long a fade-out stash stays valid. Only the navigate-on-plain-click
- * path renders immediately after a clear; anything later would be an
- * unrelated render and must not replay the fade.
+ * Just-cleared ids stashed for the next render to replay the fade-out (300ms
+ * expiry; a later unrelated render must not replay it on the wrong rows).
  */
-const FADE_OUT_STALE_MS = 300;
+const fadeOutMark = createDocMark<string[]>({
+  key: "__vtSelectionFadeOutIds",
+  staleMs: 300,
+});
 export const SELECTED_CLASS = "vt-selected";
 
 interface MultiSelectState {
@@ -154,16 +156,7 @@ export function clearTabSelection(
   // stale classes — and the anchor is always null when the set is empty.
   if (!state || state.selected.size === 0) return;
   if (opts?.forRender) {
-    (doc as any)[FADE_OUT_KEY] = Array.from(state.selected);
-    const win = doc.defaultView;
-    const previous = (doc as any)[FADE_OUT_STALE_KEY] as number | undefined;
-    if (previous !== undefined && win) win.clearTimeout(previous);
-    if (win) {
-      (doc as any)[FADE_OUT_STALE_KEY] = win.setTimeout(() => {
-        delete (doc as any)[FADE_OUT_KEY];
-        delete (doc as any)[FADE_OUT_STALE_KEY];
-      }, FADE_OUT_STALE_MS);
-    }
+    fadeOutMark.mark(doc, Array.from(state.selected));
   }
   state.selected.clear();
   state.anchor = null;
@@ -172,17 +165,17 @@ export function clearTabSelection(
     .forEach((el: Element) => el.classList.remove(SELECTED_CLASS));
 }
 
+/** Drop the fade-out stash and cancel its expiry timer. */
+function clearSelectionFadeOutStash(doc: Document): void {
+  fadeOutMark.clear(doc);
+}
+
 /**
  * Take the stashed just-cleared tabIds (once), for the render
  * post-processing to replay the fade-out on the freshly rendered rows.
  */
 export function consumeSelectionFadeOut(doc: Document): string[] | null {
-  const ids = (doc as any)[FADE_OUT_KEY] as string[] | undefined;
-  delete (doc as any)[FADE_OUT_KEY];
-  const win = doc.defaultView;
-  const timeout = (doc as any)[FADE_OUT_STALE_KEY] as number | undefined;
-  if (timeout !== undefined && win) win.clearTimeout(timeout);
-  delete (doc as any)[FADE_OUT_STALE_KEY];
+  const ids = fadeOutMark.consume(doc);
   return ids && ids.length ? ids : null;
 }
 
@@ -196,14 +189,7 @@ export function replaySelectionFadeOut(
   container: Element,
   tabIds: string[],
 ): void {
-  const rows = tabIds
-    .map(
-      (id) =>
-        container.querySelector(
-          `.vertical-tabs-item[data-tab-id="${CSS.escape(id)}"]`,
-        ) as HTMLElement | null,
-    )
-    .filter((r): r is HTMLElement => !!r);
+  const rows = findRowsByTabIds(container, tabIds);
   if (!rows.length) return;
   for (const row of rows) {
     row.classList.add(SELECTED_CLASS);
@@ -218,5 +204,6 @@ export function replaySelectionFadeOut(
 
 export function destroyTabSelection(doc: Document): void {
   clearTabSelection(doc);
+  clearSelectionFadeOutStash(doc);
   delete (doc as any)[STATE_KEY];
 }

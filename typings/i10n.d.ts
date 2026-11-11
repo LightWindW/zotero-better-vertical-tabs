@@ -220,8 +220,6 @@ export type FluentMessageId =
   | 'vertical-tabs-subtitle-note-venue'
   | 'vertical-tabs-subtitle-remove'
   | 'vertical-tabs-subtitle-restore-default'
-  | 'vertical-tabs-tags'
-  | 'vertical-tabs-thumbnail-error'
   | 'vertical-tabs-title'
   | 'vertical-tabs-university'
   | 'vertical-tabs-unpin'

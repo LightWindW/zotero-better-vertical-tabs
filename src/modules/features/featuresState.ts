@@ -10,6 +10,7 @@
 
 import { getPref, setPref } from "../../utils/prefs";
 import { dispatchVtEvent } from "../core/events";
+import { compareVersion } from "../utils/version";
 import { getFeatureVersions, sortFeatureVersions } from "./featuresData";
 import type { FeatureVersion } from "./featuresData";
 import { PLUGIN_VERSION } from "../update/versionInfo";
@@ -17,14 +18,10 @@ import { PLUGIN_VERSION } from "../update/versionInfo";
 export const FEATURES_CHANGED_EVENT = "vertical-tabs:features-changed";
 
 function compareToCurrent(version: string): number | null {
-  try {
-    return Zotero.Utilities.semverCompare(version, PLUGIN_VERSION);
-  } catch {
-    return null;
-  }
+  return compareVersion(version, PLUGIN_VERSION);
 }
 
-export function getReadFeatureVersions(): Set<string> {
+function getReadFeatureVersions(): Set<string> {
   const raw = getPref("newFeatures.readVersions");
   return new Set(
     raw
@@ -65,7 +62,7 @@ export function markFeatureVersionsRead(versions: string[]): void {
 }
 
 /** 广播状态变化（绿点/菜单行据此刷新）。 */
-export function notifyFeaturesChanged(): void {
+function notifyFeaturesChanged(): void {
   for (const win of Zotero.getMainWindows()) {
     dispatchVtEvent(win.document, FEATURES_CHANGED_EVENT);
   }
