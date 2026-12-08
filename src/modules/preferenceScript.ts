@@ -9,7 +9,12 @@ import {
   type TabHeight,
 } from "../modules/render/tabHeight";
 import { clearSavedCategories } from "../modules/save/savedCategoryStore";
+import {
+  createDefaultData,
+  getDataFilePathForReset,
+} from "../modules/track/dataStore";
 import { clearCardFigures } from "../modules/ui/cardFigure";
+import { initSyncPreferencesUI } from "../modules/sync/syncPreferences";
 
 export async function registerPrefsScripts(_window: Window) {
   // This function is called when the prefs window is opened
@@ -32,6 +37,7 @@ export async function registerPrefsScripts(_window: Window) {
   bindPrefEvents();
   initPrefsVersionUI(_window);
   bindSubtitleDialogButton(_window);
+  initSyncPreferencesUI(_window);
 }
 
 /** 「自定义副标题」按钮 → 打开弹窗（弹窗自身负责持久化与广播）。 */
@@ -149,37 +155,17 @@ function bindPrefEvents() {
   if (clearBtn) {
     clearBtn.addEventListener("click", async () => {
       try {
-        const storageDir = Zotero.getStorageDirectory();
-        const dataPath = PathUtils.join(
-          storageDir.path,
-          `BVT-vertical-tabs.json`,
-        );
-
+        // Use the data layer's own default object + path so the reset file can
+        // never drift from what `loadData()` expects (it used to duplicate a
+        // partial default without `lastReadTimes`).
         await IOUtils.writeUTF8(
-          dataPath,
-          JSON.stringify(
-            {
-              version: 3,
-              categories: [],
-              uncategorizedOrder: [],
-              uncategorizedItemIds: [],
-            },
-            null,
-            2,
-          ),
+          getDataFilePathForReset(),
+          JSON.stringify(createDefaultData(), null, 2),
         );
 
         // Force reload VT data from JSON
         for (const win of Zotero.getMainWindows()) {
-          const doc = win.document;
-          const event = doc.createEvent("CustomEvent");
-          event.initCustomEvent(
-            "vertical-tabs:force-reload",
-            true,
-            false,
-            null,
-          );
-          doc.dispatchEvent(event);
+          dispatchVtEvent(win.document, "vertical-tabs:force-reload");
         }
       } catch {
         // ignore

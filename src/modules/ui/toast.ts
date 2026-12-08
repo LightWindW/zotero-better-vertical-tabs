@@ -1,4 +1,5 @@
 import { isDarkMode } from "../render/colorUtils";
+import { config } from "../../../package.json";
 
 const TOAST_ID = "vertical-tabs-toast";
 /** Fade-out time before the toast element is actually removed. */
@@ -15,6 +16,7 @@ const TOAST_REMOVE_FADE_MS = 250;
  */
 interface DocToastState {
   container: HTMLElement | null;
+  syncContainer: HTMLElement | null;
   timers: Set<ReturnType<typeof setTimeout>>;
 }
 
@@ -23,7 +25,11 @@ const docStates = new WeakMap<Document, DocToastState>();
 function getDocState(doc: Document): DocToastState {
   const existing = docStates.get(doc);
   if (existing) return existing;
-  const state: DocToastState = { container: null, timers: new Set() };
+  const state: DocToastState = {
+    container: null,
+    syncContainer: null,
+    timers: new Set(),
+  };
   docStates.set(doc, state);
   return state;
 }
@@ -42,33 +48,38 @@ function scheduleToastTimeout(
   state.timers.add(timer);
 }
 
-function ensureContainer(doc: Document, state: DocToastState): HTMLElement {
+function ensureContainer(
+  doc: Document,
+  state: DocToastState,
+  branded: boolean,
+): HTMLElement {
+  const key = branded ? "syncContainer" : "container";
   if (
-    state.container &&
-    state.container.ownerDocument === doc &&
-    state.container.isConnected
+    state[key] &&
+    state[key].ownerDocument === doc &&
+    state[key].isConnected
   ) {
-    return state.container;
+    return state[key];
   }
 
   const container = doc.createElementNS(
     "http://www.w3.org/1999/xhtml",
     "div",
   ) as HTMLElement;
-  container.id = TOAST_ID;
+  container.id = branded ? `${TOAST_ID}-sync` : TOAST_ID;
   container.style.cssText = `
     position: fixed;
-    right: 16px;
+    ${branded ? "left" : "right"}: 16px;
     bottom: 16px;
     z-index: 100001;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    align-items: flex-end;
+    align-items: ${branded ? "flex-start" : "flex-end"};
     pointer-events: none;
   `;
   doc.documentElement?.appendChild(container);
-  state.container = container;
+  state[key] = container;
   return container;
 }
 
@@ -85,22 +96,61 @@ function removeToast(doc: Document, el: HTMLElement): void {
 }
 
 /**
- * Show a short toast notification at the bottom-right of the document.
+ * Show a short toast notification. Branded sync messages appear bottom-left;
+ * other messages retain their bottom-right placement.
  * Multiple calls stack vertically. The toast auto-dismisses after `duration` ms.
  */
 export function showToast(
   doc: Document,
   message: string,
   duration = 3000,
+  branded = false,
 ): void {
-  const container = ensureContainer(doc, getDocState(doc));
+  const container = ensureContainer(doc, getDocState(doc), branded);
   const dark = isDarkMode(doc);
 
   const toast = doc.createElementNS(
     "http://www.w3.org/1999/xhtml",
     "div",
   ) as HTMLElement;
-  toast.textContent = message;
+  if (branded) {
+    const brand = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "div",
+    ) as HTMLElement;
+    brand.style.cssText = `
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 4px;
+      color: ${dark ? "#ccc" : "#666"};
+      font-size: 10px;
+      line-height: 1.2;
+    `;
+    const icon = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "img",
+    ) as HTMLImageElement;
+    icon.src = `chrome://${config.addonRef}/content/icons/favicon.png`;
+    icon.alt = "";
+    icon.style.cssText = "width:12px;height:12px;object-fit:contain;";
+    brand.appendChild(icon);
+    const name = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "span",
+    ) as HTMLElement;
+    name.textContent = "Better Vertical Tabs";
+    brand.appendChild(name);
+    toast.appendChild(brand);
+    const body = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "div",
+    ) as HTMLElement;
+    body.textContent = message;
+    toast.appendChild(body);
+  } else {
+    toast.textContent = message;
+  }
   toast.style.cssText = `
     max-width: 320px;
     padding: 10px 14px;
@@ -144,6 +194,8 @@ export function destroyToasts(doc: Document): void {
   for (const timer of state.timers) clearTimeout(timer);
   state.timers.clear();
   state.container?.remove();
+  state.syncContainer?.remove();
   state.container = null;
+  state.syncContainer = null;
   docStates.delete(doc);
 }

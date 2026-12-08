@@ -74,6 +74,7 @@
     id="zotero-prefpane-__addonRef__-apply-expand-collapse-animation"
     preference="verticalTabs.applyExpandCollapseAnimation"
     data-l10n-id="pref-vertical-tabs-apply-expand-collapse-animation"
+    style="margin-bottom: 12px"
   />
 
   <html:div style="margin-top: 12px; margin-bottom: 4px">
@@ -144,11 +145,52 @@
     data-l10n-id="pref-vertical-tabs-protect-categorized-tabs"
   />
   <html:div
-    style="font-size: 11px; color: #888; margin-top: 2px"
+    style="font-size: 11px; color: #888; margin-top: 2px; margin-bottom: 12px"
     data-l10n-id="pref-vertical-tabs-protect-categorized-tabs-hint"
   />
 
-  <html:div style="margin-top: 8px">
+  <html:div style="margin-top: 12px; margin-bottom: 4px">
+    <html:label
+      style="font-weight: 600"
+      data-l10n-id="pref-vertical-tabs-sync"
+    />
+  </html:div>
+  <checkbox
+    id="zotero-prefpane-__addonRef__-sync-enabled"
+    preference="verticalTabs.syncEnabled"
+    data-l10n-id="pref-vertical-tabs-sync-enabled"
+  />
+  <html:div
+    id="__addonRef__-sync-options"
+    hidden="true"
+    style="margin-left: 4px; margin-bottom: 12px"
+  >
+    <html:div
+      style="display: flex; align-items: center; gap: 8px; margin: 4px 0"
+    >
+      <html:button
+        id="__addonRef__-sync-path-button"
+        data-l10n-id="pref-vertical-tabs-sync-path-button"
+        style="padding: 4px 10px; cursor: pointer"
+      />
+      <html:span
+        id="__addonRef__-sync-path-label"
+        style="font-size: 11px; color: #888; overflow-wrap: anywhere"
+      />
+    </html:div>
+    <checkbox
+      id="zotero-prefpane-__addonRef__-sync-uncategorized"
+      preference="verticalTabs.syncUncategorized"
+      data-l10n-id="pref-vertical-tabs-sync-uncategorized"
+    />
+    <checkbox
+      id="zotero-prefpane-__addonRef__-sync-saved-categories"
+      preference="verticalTabs.syncSavedCategories"
+      data-l10n-id="pref-vertical-tabs-sync-saved-categories"
+    />
+  </html:div>
+
+  <html:div style="margin-top: 8px; margin-bottom: 12px">
     <html:label
       style="font-weight: 600"
       data-l10n-id="pref-vertical-tabs-category-colors"

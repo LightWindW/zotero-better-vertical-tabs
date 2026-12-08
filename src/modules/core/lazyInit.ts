@@ -78,6 +78,10 @@ import { closeHelpDialog } from "../save/helpDialog";
 import { closeImportDialog } from "../save/importCategoryDialog";
 import { closeFeaturesDialog } from "../features/featuresDialog";
 import { destroyToasts } from "../ui/toast";
+import {
+  destroyCrossDeviceSync,
+  initCrossDeviceSync,
+} from "../sync/syncService";
 
 function vtLog(msg: string): void {
   Zotero.logError(new Error("[BVT] " + msg));
@@ -343,6 +347,7 @@ export async function initVerticalTabs(
           applyLastReadTimesToOpenedPDFs();
           markStartupRestoreDone();
           cleanupStaleTabIds(win.document);
+          initCrossDeviceSync(win.document);
         }
       }, delay),
     );
@@ -399,6 +404,7 @@ export function destroyVerticalTabs(win: Window): void {
   closeImportDialog(win.document);
   closeFeaturesDialog(win.document);
   destroyToasts(win.document);
+  destroyCrossDeviceSync(win.document);
 
   unsubscribeFromRenderEvents(win.document);
   destroyHoverCard(win.document);

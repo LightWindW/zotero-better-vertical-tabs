@@ -4,45 +4,41 @@ import { injectStyles, removeStyles, SIDEBAR_ID } from "../render/styles";
 import { applyTabHeightStyle } from "../render/tabHeight";
 import { attachScrollbarAutoHide } from "../render/scrollbarAutoHide";
 import { dispatchVtEvent } from "../core/events";
-import { dispatchTimeTick } from "../track/itemTracker";
 import { isDarkMode } from "../render/colorUtils";
-import { pinFillIcon, pinIcon, svgElement } from "../ui/iconSvgs";
+import { cloudIcon, pinFillIcon, pinIcon, svgElement } from "../ui/iconSvgs";
+import { showSyncMenu } from "../sync/syncMenu";
+import { isSyncIconVisible } from "../sync/syncPreferences";
 import { setReaderResizeCursor } from "./readerResizeCursor";
 import {
-  animatePinToggle,
-  applyCollapsedStripPresentation,
-  applyFloatingWrapperPresentation,
-  areExpandCollapseAnimationsEnabled,
   attachWidthFadeTracker,
   cancelFloatingWrapperAnimation,
-  cancelMinimalIconFadeIn,
   cancelPinAnimation,
-  clearMinimalFadeStyles,
-  getCollapsedStripWidth,
-  getSavedWidth,
   isAutoExpandEmbeddedEnabled,
   isAutoExpandEnabled,
-  isCompactStripEnabled,
-  isEmbeddedAutoExpansionEnabled,
-  isExpandAnimating,
   isPinned,
   scheduleCollapse,
   setExpandAnimating,
-  startDisplayRefreshTimer,
   startEdgeGraceTimer,
   startHoverExpandTimer,
   stopDisplayRefreshTimer,
 } from "./animation";
 import {
-  applySidebarClasses,
   findOrCreateWrapper,
   getSidebar,
   MAX_WIDTH,
   MIN_WIDTH,
   removeWrapper,
   RESIZE_HANDLE_CLASS,
-  setResizeHandleVisible,
 } from "./elements";
+import {
+  isMouseOverVt,
+  isPointInRightEdgeGraceZone,
+  isPointOverNoExpandZone,
+  registerSidebarModeDeps,
+  renderSidebarMode,
+  setupInputPositionListener,
+  togglePinned,
+} from "./renderMode";
 import {
   clearEdgeGraceTimer,
   clearHoverTimer,
@@ -54,10 +50,10 @@ import {
   isWaitingMouseMoveAfterInput,
   releaseDeferredContextMenuOnSidebarEnter,
   setContextMenuOpen,
-  setFloatingExpanded,
   setSearchFocused,
   setWaitMouseMoveAfterInput,
 } from "./state";
+import { saveWidth } from "./width";
 
 // Re-export the per-document state helpers other modules import from this
 // module (categoryManager, dialogs, drag, hover cards, …). Keeps this module's
@@ -96,11 +92,20 @@ export {
 } from "./animation";
 export { DEFAULT_WIDTH, getCategoriesContainer, getSidebar } from "./elements";
 
-const PREF_NAMESPACE = config.prefsPrefix;
-const PINNED_REFRESH_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
+// Re-export the mode/pin surface (lazyInit, more-menu, preference script).
+export {
+  applyExpandCollapseAnimationPreference,
+  getExpandMode,
+  isModeSwitchHandled,
+  isPinToggleHandled,
+  renderSidebarMode,
+  setExpandMode,
+  setPinned,
+} from "./renderMode";
+export type { ExpandMode } from "./renderMode";
+
 const PIN_BTN_CLASS = "vertical-tabs-pin-btn";
 const PIN_ICON_CLASS = "vertical-tabs-pin-icon";
-const EDGE_COLLAPSE_ZONE_PX = 5;
 
 function getIconColor(doc: Document): string {
   return isDarkMode(doc) ? "#A2A2A2" : "#6C6C6C";
@@ -109,224 +114,6 @@ function getIconColor(doc: Document): string {
 function pinIconSvg(filled: boolean, doc: Document): string {
   const color = getIconColor(doc);
   return filled ? pinFillIcon(color) : pinIcon(color);
-}
-
-let _pinnedRefreshTimer: ReturnType<typeof setInterval> | null = null;
-
-function saveWidth(width: number): void {
-  Zotero.Prefs.set(
-    `${PREF_NAMESPACE}.verticalTabs.width`,
-    Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, width)),
-    true,
-  );
-}
-
-export function setPinned(pinned: boolean): void {
-  Zotero.Prefs.set(`${PREF_NAMESPACE}.verticalTabs.pinned`, pinned, true);
-}
-
-/**
- * The three expand modes exposed in the "more" menu, mapped onto the two
- * stored prefs (autoExpand + compactStrip):
- * - auto: hovering the collapsed strip expands VT (autoExpand on).
- * - manual: hover does not expand; only the pin button opens the panel.
- * - minimal: manual + the collapsed strip is a 20px bar (plugin icon only).
- */
-export type ExpandMode = "auto" | "manual" | "minimal";
-
-export function getExpandMode(): ExpandMode {
-  if (isAutoExpandEnabled()) return "auto";
-  return isCompactStripEnabled() ? "minimal" : "manual";
-}
-
-/**
- * Switch the expand mode. Zotero.Prefs.set's 3rd arg is `global` — `true`
- * writes the ABSOLUTE pref name (matching the readers above and the prefs.js
- * defaults); `false` would silently write to a double-prefixed ghost pref
- * (the historical reason the menu items appeared to do nothing).
- *
- * The switch always lands UNPINNED in the new mode's collapsed strip:
- * - pinned (incl. manual/minimal, where the more-menu requires pin): unpin
- *   and collapse to the new mode's strip — a visible change.
- * - floating hover-expanded (auto): collapse to the new mode's strip.
- * animatePinToggle(false) covers both start states, incl. the minimal-mode
- * cross-fade when the target strip is the 20px bar. Other windows sync via
- * the pref observers (which skip this doc).
- */
-export function setExpandMode(doc: Document, mode: ExpandMode): void {
-  if (getExpandMode() === mode) return;
-  _modeSwitchHandledDocs.add(doc);
-  Zotero.Prefs.set(
-    `${PREF_NAMESPACE}.verticalTabs.autoExpand`,
-    mode === "auto",
-    true,
-  );
-  Zotero.Prefs.set(
-    `${PREF_NAMESPACE}.verticalTabs.compactStrip`,
-    mode === "minimal",
-    true,
-  );
-  if (isPinned()) {
-    // Skip this window in the pinned-pref observer — it is animated below.
-    _pinToggleHandledDocs.add(doc);
-    setPinned(false);
-  }
-  animatePinToggle(doc, false, finishPinToggle);
-}
-
-/** Docs currently handled (animated) by their own setExpandMode call. */
-const _modeSwitchHandledDocs = new WeakSet<Document>();
-
-/** The lazyInit pref observers skip these docs (they animate themselves). */
-export function isModeSwitchHandled(doc: Document): boolean {
-  return _modeSwitchHandledDocs.has(doc);
-}
-
-function setupWidthObserver(doc: Document, wrapper: HTMLElement): void {
-  clearWidthObserver(doc);
-  const win = doc.defaultView;
-  if (!win) return;
-
-  let lastWidth = wrapper.clientWidth;
-  let saveTimer: number | null = null;
-  const flushSave = () => {
-    if (saveTimer !== null) {
-      win.clearTimeout(saveTimer);
-      saveTimer = null;
-    }
-    saveWidth(lastWidth);
-  };
-  const save = () => {
-    const w = wrapper.clientWidth;
-    if (w > 0 && w !== lastWidth) {
-      lastWidth = w;
-      // Debounce the pref write: during a window/splitter drag the observer
-      // fires continuously, and Zotero.Prefs.set is not free.
-      if (saveTimer !== null) win.clearTimeout(saveTimer);
-      saveTimer = win.setTimeout(flushSave, 300);
-    }
-  };
-  const cancelPendingSave = () => {
-    if (saveTimer !== null) {
-      win.clearTimeout(saveTimer);
-      saveTimer = null;
-    }
-  };
-
-  const RO = (win as any).ResizeObserver as
-    | (new (cb: () => void) => {
-        disconnect: () => void;
-        observe: (el: Element) => void;
-      })
-    | undefined;
-  if (RO) {
-    const ro = new RO(save);
-    ro.observe(wrapper);
-    getDocState(doc).widthObserverCleanup = () => {
-      cancelPendingSave();
-      ro.disconnect();
-    };
-    return;
-  }
-
-  // Fallback: poll width every 500ms when wrapper is connected
-  const timer = setInterval(() => {
-    if (!wrapper.isConnected) {
-      clearWidthObserver(doc);
-      return;
-    }
-    save();
-  }, 500);
-  getDocState(doc).widthObserverCleanup = () => {
-    cancelPendingSave();
-    clearInterval(timer);
-  };
-}
-
-function isMouseOverVt(
-  doc: Document,
-  clientX: number,
-  clientY: number,
-): boolean {
-  const sidebar = getSidebar(doc);
-  if (!sidebar) return false;
-  const rect = sidebar.getBoundingClientRect();
-  return (
-    clientX >= rect.left &&
-    clientX <= rect.right &&
-    clientY >= rect.top &&
-    clientY <= rect.bottom
-  );
-}
-
-function isPointInRightEdgeGraceZone(
-  doc: Document,
-  clientX: number,
-  clientY: number,
-): boolean {
-  const sidebar = getSidebar(doc);
-  if (!sidebar) return false;
-  const rect = sidebar.getBoundingClientRect();
-  return (
-    clientX >= rect.right &&
-    clientX <= rect.right + EDGE_COLLAPSE_ZONE_PX &&
-    clientY >= rect.top &&
-    clientY <= rect.bottom
-  );
-}
-
-const HOME_BLOCK_CLASS = "vertical-tabs-home-block";
-
-/**
- * Strip zones that must NOT trigger auto-expand on hover: the "home"
- * (library) button block and the header (pin button area). Once VT is
- * expanded they still count as VT area (both live inside the sidebar).
- */
-const NO_EXPAND_ZONE_SELECTOR = `.${HOME_BLOCK_CLASS}, .vertical-tabs-header`;
-
-function isPointOverNoExpandZone(
-  doc: Document,
-  clientX: number,
-  clientY: number,
-): boolean {
-  const el = doc.elementFromPoint(clientX, clientY);
-  return !!el && !!(el as Element).closest?.(NO_EXPAND_ZONE_SELECTOR);
-}
-
-function setupInputPositionListener(doc: Document): void {
-  clearInputPositionListener(doc);
-  const state = getDocState(doc);
-  state.waitMouseMoveAfterInput = true;
-
-  const handler = (e: MouseEvent) => {
-    if (!state.waitMouseMoveAfterInput) return;
-    if (isPinned()) return;
-    if (!isFloatingExpanded(doc)) return;
-
-    if (
-      isMouseOverVt(doc, e.clientX, e.clientY) ||
-      isPointInRightEdgeGraceZone(doc, e.clientX, e.clientY)
-    ) {
-      // Mouse is still inside VT; keep waiting for a decisive move/outside click.
-      return;
-    }
-
-    // Mouse moved outside VT — schedule delayed collapse and stop waiting.
-    clearInputPositionListener(doc);
-    state.waitMouseMoveAfterInput = false;
-    const searchInput = getSidebar(doc)?.querySelector(
-      ".vertical-tabs-search",
-    ) as HTMLInputElement | null;
-    searchInput?.blur();
-    scheduleCollapse(doc);
-  };
-
-  doc.addEventListener("mousemove", handler);
-  doc.addEventListener("mousedown", handler);
-  state.inputPositionCleanup = () => {
-    doc.removeEventListener("mousemove", handler);
-    doc.removeEventListener("mousedown", handler);
-  };
 }
 
 export function createSidebar(doc: Document): HTMLElement {
@@ -414,6 +201,45 @@ export function createSidebar(doc: Document): HTMLElement {
       },
     ],
   }) as HTMLElement;
+
+  const header = sidebar.querySelector(".vertical-tabs-header");
+  const moreButton = sidebar.querySelector(
+    ".vertical-tabs-more-btn",
+  ) as HTMLElement | null;
+  if (header && moreButton) {
+    const syncButton = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "button",
+    ) as HTMLButtonElement;
+    syncButton.className = "vertical-tabs-sync-btn";
+    if (!isSyncIconVisible()) {
+      syncButton.classList.add("vertical-tabs-sync-btn-hidden");
+      syncButton.setAttribute("aria-hidden", "true");
+      syncButton.tabIndex = -1;
+    }
+    syncButton.title = getString("vertical-tabs-sync-cloud");
+    syncButton.setAttribute("aria-label", syncButton.title);
+    const icon = svgElement(doc, cloudIcon(getIconColor(doc)));
+    if (icon) syncButton.appendChild(icon);
+    header.insertBefore(syncButton, moreButton);
+
+    let hoverTimer: ReturnType<typeof setTimeout> | null = null;
+    const openMenu = () => showSyncMenu(doc, syncButton);
+    syncButton.addEventListener("mouseenter", () => {
+      if (hoverTimer) return;
+      hoverTimer = setTimeout(() => {
+        hoverTimer = null;
+        openMenu();
+      }, 150);
+    });
+    syncButton.addEventListener("mouseleave", () => {
+      if (hoverTimer) {
+        clearTimeout(hoverTimer);
+        hoverTimer = null;
+      }
+    });
+    syncButton.addEventListener("click", openMenu);
+  }
 
   // Width is set by renderSidebarMode depending on pinned/floating mode.
   // Pinned: fills wrapper (100%). Floating: collapsed 35px or expanded savedWidth.
@@ -762,195 +588,6 @@ export function createSidebar(doc: Document): HTMLElement {
   return sidebar;
 }
 
-function updatePinButtonVisual(doc: Document): void {
-  const sidebar = getSidebar(doc);
-  if (sidebar && (sidebar as any).__updatePinBtn) {
-    (sidebar as any).__updatePinBtn();
-  }
-}
-
-function startPinnedRefreshTimer(): void {
-  if (_pinnedRefreshTimer) return;
-  _pinnedRefreshTimer = setInterval(() => {
-    // In-place time-label refresh so pinned VT's relative "last read" labels
-    // stay current — a full re-render is no longer needed for this.
-    dispatchTimeTick();
-  }, PINNED_REFRESH_INTERVAL_MS);
-}
-
-function stopPinnedRefreshTimer(): void {
-  if (!_pinnedRefreshTimer) return;
-  clearInterval(_pinnedRefreshTimer);
-  _pinnedRefreshTimer = null;
-}
-
-function togglePinned(doc: Document): void {
-  const newPinned = !isPinned();
-  // Mark BEFORE writing the pref: the pinned-pref observer syncs the change
-  // to every window — the window where the user clicked is handled right
-  // here (animated), so the observer must skip it (other windows snap,
-  // unseen by the user).
-  _pinToggleHandledDocs.add(doc);
-  setPinned(newPinned);
-  updatePinButtonVisual(doc);
-  animatePinToggle(doc, newPinned, finishPinToggle);
-}
-
-/**
- * Finish a pin/unpin animation: clear this doc's WeakSet bookkeeping, then
- * re-apply the canonical mode state. Runs from animatePinToggle's finish hook
- * after the animation cleared its inline styles (same order as before the
- * wave-5 split).
- */
-function finishPinToggle(doc: Document): void {
-  _pinToggleHandledDocs.delete(doc);
-  // Also cleared here: setExpandMode routes through this same animation.
-  _modeSwitchHandledDocs.delete(doc);
-  renderSidebarMode(doc);
-  updatePinButtonVisual(doc);
-}
-
-/** Docs currently handled (animated) by their own togglePinned call. */
-const _pinToggleHandledDocs = new WeakSet<Document>();
-
-/**
- * Whether this doc's pinned-pref change is already being handled by its own
- * togglePinned (animated). The lazyInit pinned-pref observer skips these so
- * it does not snap the final state mid-animation.
- */
-export function isPinToggleHandled(doc: Document): boolean {
-  return _pinToggleHandledDocs.has(doc);
-}
-
-function setWrapperAndSplitter(
-  doc: Document,
-  mode: "pinned" | "floating",
-): void {
-  const target = findOrCreateWrapper(doc);
-  if (!target) return;
-  const { wrapper, splitter } = target;
-  const savedWidth = getSavedWidth();
-
-  if (mode === "pinned") {
-    wrapper.style.width = `${savedWidth}px`;
-    wrapper.style.minWidth = `${MIN_WIDTH}px`;
-    wrapper.style.maxWidth = `${MAX_WIDTH}px`;
-    wrapper.removeAttribute("hidden");
-    splitter.removeAttribute("hidden");
-    splitter.style.display = "";
-    setupWidthObserver(doc, wrapper);
-  } else {
-    const stripWidth = getCollapsedStripWidth();
-    wrapper.style.width = `${stripWidth}px`;
-    wrapper.style.minWidth = `${stripWidth}px`;
-    wrapper.style.maxWidth = `${stripWidth}px`;
-    wrapper.removeAttribute("hidden");
-    splitter.setAttribute("hidden", "true");
-    splitter.style.display = "none";
-    clearWidthObserver(doc);
-  }
-}
-
-/** Apply the animation preference and settle any in-flight transition. */
-export function applyExpandCollapseAnimationPreference(doc: Document): void {
-  const sidebar = getSidebar(doc);
-  if (!sidebar) return;
-
-  const enabled = areExpandCollapseAnimationsEnabled();
-  sidebar.classList.toggle("vertical-tabs-sidebar-no-animations", !enabled);
-  if (enabled) return;
-
-  cancelFloatingWrapperAnimation(doc);
-  cancelMinimalIconFadeIn(sidebar);
-  const embeddedAutoExpansion = isEmbeddedAutoExpansionEnabled();
-  if (embeddedAutoExpansion && isExpandAnimating(doc)) {
-    getDocState(doc).expandAnimationToken = null;
-    setExpandAnimating(doc, false);
-    dispatchVtEvent(doc, "vertical-tabs:expand-animation-complete", {});
-  }
-
-  const pinAnimationWasRunning = getDocState(doc).pinAnimRaf !== null;
-  cancelPinAnimation(doc);
-  if (pinAnimationWasRunning) {
-    sidebar.classList.remove("vertical-tabs-sidebar-resizing");
-    sidebar.style.width = "";
-    sidebar.style.boxShadow = "";
-    sidebar.style.borderRightColor = "";
-    clearMinimalFadeStyles(sidebar);
-    _pinToggleHandledDocs.delete(doc);
-    _modeSwitchHandledDocs.delete(doc);
-    renderSidebarMode(doc);
-    updatePinButtonVisual(doc);
-    return;
-  }
-
-  if (!isPinned() && embeddedAutoExpansion) {
-    applyFloatingWrapperPresentation(doc);
-  }
-}
-
-export function renderSidebarMode(doc: Document): HTMLElement | null {
-  const globallyEnabled = Zotero.Prefs.get(
-    `${PREF_NAMESPACE}.verticalTabs.enabled`,
-    true,
-  ) as boolean;
-  if (!globallyEnabled) {
-    destroySidebar(doc);
-    return null;
-  }
-
-  clearHoverTimer(doc);
-  clearLeaveTimer(doc);
-  clearInputPositionListener(doc);
-  cancelPinAnimation(doc);
-  cancelFloatingWrapperAnimation(doc);
-  getDocState(doc).expandAnimationToken = null;
-  setExpandAnimating(doc, false);
-  setWaitMouseMoveAfterInput(doc, false);
-
-  const pinned = isPinned();
-  const sidebar = getSidebar(doc) ?? createSidebar(doc);
-  sidebar.classList.toggle(
-    "vertical-tabs-sidebar-no-animations",
-    !areExpandCollapseAnimationsEnabled(),
-  );
-
-  // Ensure tab height CSS variable is up-to-date.
-  applyTabHeightStyle(doc);
-
-  if (pinned) {
-    applySidebarClasses(sidebar, "pinned");
-    sidebar.classList.remove("vertical-tabs-sidebar-expanded");
-    sidebar.classList.remove("vertical-tabs-sidebar-embedded-expanded");
-    sidebar.classList.remove("vertical-tabs-sidebar-minimal");
-    sidebar.removeAttribute("hidden");
-    sidebar.style.display = "";
-    sidebar.style.width = "100%";
-    sidebar.style.setProperty("--vt-content-opacity", "1");
-    setFloatingExpanded(doc, false);
-    setResizeHandleVisible(doc, false);
-    setWrapperAndSplitter(doc, "pinned");
-    startPinnedRefreshTimer();
-    startDisplayRefreshTimer();
-  } else {
-    applySidebarClasses(sidebar, "floating");
-    sidebar.classList.remove("vertical-tabs-sidebar-expanded");
-    sidebar.removeAttribute("hidden");
-    sidebar.style.display = "";
-    sidebar.style.width = "";
-    sidebar.style.setProperty("--vt-content-opacity", "0");
-    setFloatingExpanded(doc, false);
-    sidebar.classList.remove("vertical-tabs-sidebar-embedded-expanded");
-    setResizeHandleVisible(doc, true);
-    applyCollapsedStripPresentation(doc);
-    stopPinnedRefreshTimer();
-    stopDisplayRefreshTimer();
-  }
-
-  updatePinButtonVisual(doc);
-  return sidebar;
-}
-
 /**
  * Legacy helper: show/hide the sidebar entirely.
  * In the new design this delegates to renderSidebarMode or destroySidebar.
@@ -976,7 +613,6 @@ export function destroySidebar(doc: Document): void {
   cancelFloatingWrapperAnimation(doc);
   getDocState(doc).expandAnimationToken = null;
   setExpandAnimating(doc, false);
-  stopPinnedRefreshTimer();
   stopDisplayRefreshTimer();
   setWaitMouseMoveAfterInput(doc, false);
   const state = getDocState(doc);
@@ -1018,6 +654,15 @@ export function destroySidebar(doc: Document): void {
   }
   removeWrapper(doc);
   removeStyles(doc);
+  // Reset the reader-document resize cursor: a resize gesture interrupted by
+  // VT disable/window close would otherwise leave `cursor: col-resize` in the
+  // reader sandbox documents. Idempotent.
+  setReaderResizeCursor(false);
 }
+
+// renderSidebarMode/destroySidebar live in different modules now (mode render
+// vs DOM shell); wire the shell into renderMode once so it can avoid importing
+// this module (cycle-free split).
+registerSidebarModeDeps({ createSidebar, destroySidebar });
 
 export { SIDEBAR_ID };

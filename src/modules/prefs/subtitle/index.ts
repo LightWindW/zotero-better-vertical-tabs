@@ -38,14 +38,11 @@ import { createDragController } from "./dragController";
 import { createPool } from "./pool";
 import { createPreviewPanel } from "./previewPanel";
 import { createSubtitleState } from "./state";
+import { observePaneHidden } from "../paneVisibility";
 
 /** 「恢复默认」时被移除 chip 的克隆淡出：略长于 FLIP，ease-in-out 收尾更柔。 */
 const CHIP_FADE_MS = 170;
 const CHIP_FADE_EASING = "ease-in-out";
-
-interface WindowWithConstructors extends Window {
-  MutationObserver?: typeof MutationObserver;
-}
 
 interface SubtitleDialog {
   requestClose(): void;
@@ -75,7 +72,7 @@ function createDialog(win: Window): void {
   let finalized = false;
   let closing = false;
   let unsubscribe: (() => void) | null = null;
-  let observer: MutationObserver | null = null;
+  let disconnectPane: () => void = () => {};
   let instance: SubtitleDialog | null = null;
 
   const shell: DialogShell = createDialogShell({
@@ -202,8 +199,7 @@ function createDialog(win: Window): void {
     doc.removeEventListener("keydown", onKeyDown, true);
     doc.removeEventListener("mousedown", onMouseDown, true);
     navigation?.removeEventListener("select", requestClose);
-    observer?.disconnect();
-    observer = null;
+    disconnectPane();
     win.removeEventListener("unload", onUnload);
     drag.destroy();
     pool.destroy();
@@ -217,18 +213,11 @@ function createDialog(win: Window): void {
   navigation?.addEventListener("select", requestClose);
 
   // 面板被 Zotero 用 hidden 属性隐藏时也要关（覆盖面切换/刷新等路径）。
-  const Observer = (win as WindowWithConstructors).MutationObserver;
-  const host = doc.getElementById(`${config.addonRef}-custom-subtitle`);
-  const paneContainer = host?.closest(".pane-container") as HTMLElement | null;
-  if (paneContainer && Observer) {
-    observer = new Observer(() => {
-      if (paneContainer.hidden) requestClose();
-    });
-    observer.observe(paneContainer, {
-      attributes: true,
-      attributeFilter: ["hidden"],
-    });
-  }
+  disconnectPane = observePaneHidden(
+    win,
+    `${config.addonRef}-custom-subtitle`,
+    requestClose,
+  );
 
   instance = { requestClose, forceClose };
   DIALOGS.set(win, instance);

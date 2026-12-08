@@ -1,36 +1,38 @@
 import { SIDEBAR_ID } from "./tokens";
 
 /** Auto-split section 6/7 of the sidebar stylesheet. */
-export const menusStyles = `    /* Import category dialog */
+export const menusStyles = `    /* Shared dialog enter/leave animations: the import, help and
+       new-features dialogs all use the same timing and curve. */
+    @keyframes vt-dialog-appear {
+      from { opacity: 0; transform: scale(0.96); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes vt-dialog-overlay-leave {
+      from { opacity: 1; }
+      to { opacity: 0; }
+    }
+
+    @keyframes vt-dialog-content-leave {
+      from { opacity: 1; transform: scale(1); }
+      to { opacity: 0; transform: scale(0.96); }
+    }
+
+    /* Import category dialog */
     #vt-import-dialog-overlay {
       font-family: message-box;
     }
 
     .vt-import-dialog {
-      animation: vt-import-dialog-appear 0.15s ease-out;
-    }
-
-    @keyframes vt-import-dialog-appear {
-      from { opacity: 0; transform: scale(0.96); }
-      to { opacity: 1; transform: scale(1); }
+      animation: vt-dialog-appear 0.15s ease-out;
     }
 
     #vt-import-dialog-overlay.vt-import-dialog-leaving {
-      animation: vt-import-dialog-overlay-leave 0.15s ease-out forwards;
+      animation: vt-dialog-overlay-leave 0.15s ease-out forwards;
     }
 
     #vt-import-dialog-overlay.vt-import-dialog-leaving .vt-import-dialog {
-      animation: vt-import-dialog-content-leave 0.15s ease-out forwards;
-    }
-
-    @keyframes vt-import-dialog-overlay-leave {
-      from { opacity: 1; }
-      to { opacity: 0; }
-    }
-
-    @keyframes vt-import-dialog-content-leave {
-      from { opacity: 1; transform: scale(1); }
-      to { opacity: 0; transform: scale(0.96); }
+      animation: vt-dialog-content-leave 0.15s ease-out forwards;
     }
 
     .vt-action-btn {
@@ -90,30 +92,15 @@ export const menusStyles = `    /* Import category dialog */
     }
 
     .vt-help-dialog {
-      animation: vt-help-dialog-appear 0.15s ease-out;
-    }
-
-    @keyframes vt-help-dialog-appear {
-      from { opacity: 0; transform: scale(0.96); }
-      to { opacity: 1; transform: scale(1); }
+      animation: vt-dialog-appear 0.15s ease-out;
     }
 
     #vt-help-dialog-overlay.vt-help-dialog-leaving {
-      animation: vt-help-dialog-overlay-leave 0.15s ease-out forwards;
+      animation: vt-dialog-overlay-leave 0.15s ease-out forwards;
     }
 
     #vt-help-dialog-overlay.vt-help-dialog-leaving .vt-help-dialog {
-      animation: vt-help-dialog-content-leave 0.15s ease-out forwards;
-    }
-
-    @keyframes vt-help-dialog-overlay-leave {
-      from { opacity: 1; }
-      to { opacity: 0; }
-    }
-
-    @keyframes vt-help-dialog-content-leave {
-      from { opacity: 1; transform: scale(1); }
-      to { opacity: 0; transform: scale(0.96); }
+      animation: vt-dialog-content-leave 0.15s ease-out forwards;
     }
 
     /* New-features dialog（与 help 弹窗同一套动画节奏） */
@@ -122,30 +109,15 @@ export const menusStyles = `    /* Import category dialog */
     }
 
     .vt-features-dialog {
-      animation: vt-features-dialog-appear 0.15s ease-out;
-    }
-
-    @keyframes vt-features-dialog-appear {
-      from { opacity: 0; transform: scale(0.96); }
-      to { opacity: 1; transform: scale(1); }
+      animation: vt-dialog-appear 0.15s ease-out;
     }
 
     #vt-features-dialog-overlay.vt-features-dialog-leaving {
-      animation: vt-features-overlay-leave 0.15s ease-out forwards;
+      animation: vt-dialog-overlay-leave 0.15s ease-out forwards;
     }
 
     #vt-features-dialog-overlay.vt-features-dialog-leaving .vt-features-dialog {
-      animation: vt-features-content-leave 0.15s ease-out forwards;
-    }
-
-    @keyframes vt-features-overlay-leave {
-      from { opacity: 1; }
-      to { opacity: 0; }
-    }
-
-    @keyframes vt-features-content-leave {
-      from { opacity: 1; transform: scale(1); }
-      to { opacity: 0; transform: scale(0.96); }
+      animation: vt-dialog-content-leave 0.15s ease-out forwards;
     }
 
     .vt-import-dialog-list::-webkit-scrollbar {

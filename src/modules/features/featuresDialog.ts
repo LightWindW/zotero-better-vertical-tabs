@@ -205,10 +205,6 @@ interface VersionSectionOptions {
   isLatest: boolean;
 }
 
-function isPendingVersion(version: string): boolean {
-  return isVersionNewer(version, PLUGIN_VERSION);
-}
-
 function buildVersionSection(
   doc: Document,
   version: FeatureVersion,
@@ -223,7 +219,8 @@ function buildVersionSection(
     ? `margin-bottom: 18px; border-top: ${colors.border}; padding-top: 14px;`
     : "margin-bottom: 18px;";
 
-  const pending = options.markPending && isPendingVersion(version.version);
+  const pending =
+    options.markPending && isVersionNewer(version.version, PLUGIN_VERSION);
   const heading = doc.createElementNS(
     "http://www.w3.org/1999/xhtml",
     "div",

@@ -2,7 +2,7 @@
  * Shared XHTML element factory (replaces the per-module `createEl` copies).
  */
 
-const XHTML_NS = "http://www.w3.org/1999/xhtml";
+export const XHTML_NS = "http://www.w3.org/1999/xhtml";
 
 /**
  * Create an XHTML element. The optional `className` keeps the third-argument

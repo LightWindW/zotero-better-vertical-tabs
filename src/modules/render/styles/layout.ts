@@ -127,16 +127,52 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       color: #999;
     }
 
-    #${SIDEBAR_ID} .vertical-tabs-more-btn {
+    #${SIDEBAR_ID} .vertical-tabs-more-btn,
+    #${SIDEBAR_ID} .vertical-tabs-sync-btn {
       position: relative;
       background: transparent;
       border: none;
       cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      flex: 0 0 24px;
       font-size: 18px;
       line-height: 1;
       padding: 0 4px;
       margin: 0 3px 0 3.5px;
       color: #6C6C6C;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-sync-btn {
+      min-width: 0;
+      overflow: hidden;
+      opacity: 1;
+      transition: opacity 180ms ease, flex-basis 220ms ease, width 220ms ease,
+        margin 220ms ease, padding 220ms ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-sync-btn.vertical-tabs-sync-btn-hidden {
+      width: 0;
+      flex-basis: 0;
+      padding-left: 0;
+      padding-right: 0;
+      margin-left: 0;
+      margin-right: 0;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 180ms ease, flex-basis 220ms ease, width 220ms ease,
+        margin 220ms ease, padding 220ms ease, visibility 0s 220ms;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-sync-btn svg {
+      flex-shrink: 0;
+      display: block;
+      width: 16px;
+      height: 16px;
     }
 
     /* 有新版本时的红点：贴在「⋯」按钮右上角，外圈用侧栏底色描边避免糊在
@@ -173,7 +209,8 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       right: 8px;
     }
 
-    #${SIDEBAR_ID} .vertical-tabs-more-btn:hover {
+    #${SIDEBAR_ID} .vertical-tabs-more-btn:hover,
+    #${SIDEBAR_ID} .vertical-tabs-sync-btn:hover {
       background: var(--material-button-hover, rgba(0, 0, 0, 0.06));
       border-radius: 4px;
       color: #999;

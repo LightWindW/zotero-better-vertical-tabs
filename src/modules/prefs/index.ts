@@ -17,11 +17,7 @@ import { config } from "../../../package.json";
 import { PREFS_STRING_IDS, PrefsL10n } from "./prefsL10n";
 import { createVersionBar, type VersionBar } from "./versionBar";
 import { createChangelogPanel, type ChangelogPanel } from "./changelogPanel";
-
-interface WindowWithConstructors extends Window {
-  MutationObserver?: typeof MutationObserver;
-  HTMLElement?: typeof HTMLElement;
-}
+import { observePaneHidden } from "./paneVisibility";
 
 export function initPrefsVersionUI(win: Window): void {
   try {
@@ -42,7 +38,6 @@ function setup(win: Window): void {
   const paneContainer = host.closest(".pane-container") as HTMLElement | null;
   const groupbox = host.closest("groupbox");
   const navigation = doc.getElementById("prefs-navigation");
-  const Observer = (win as WindowWithConstructors).MutationObserver;
 
   const l10n = new PrefsL10n(doc);
   let bar: VersionBar | null = null;
@@ -68,22 +63,15 @@ function setup(win: Window): void {
 
   groupbox?.addEventListener("showing", handleShowing);
   navigation?.addEventListener("select", closePanel);
-
-  let hiddenObserver: MutationObserver | null = null;
-  if (paneContainer && Observer) {
-    hiddenObserver = new Observer(() => {
-      if (paneContainer.hidden) closePanel();
-    });
-    hiddenObserver.observe(paneContainer, {
-      attributes: true,
-      attributeFilter: ["hidden"],
-    });
-  }
+  const disconnectPane = observePaneHidden(
+    win,
+    `${config.addonRef}-prefs-version-bar`,
+    closePanel,
+  );
 
   const cleanup = (): void => {
     destroyed = true;
-    hiddenObserver?.disconnect();
-    hiddenObserver = null;
+    disconnectPane();
     groupbox?.removeEventListener("showing", handleShowing);
     navigation?.removeEventListener("select", closePanel);
     panel?.destroy();

@@ -37,6 +37,11 @@ function getDataFilePath(): string {
   return PathUtils.join(storageDir.path, DATA_FILE_NAME);
 }
 
+/** Exposed so "clear VT data" writes the same file the loader reads. */
+export function getDataFilePathForReset(): string {
+  return getDataFilePath();
+}
+
 export function createDefaultData(): VerticalTabsData {
   return {
     version: DATA_VERSION,

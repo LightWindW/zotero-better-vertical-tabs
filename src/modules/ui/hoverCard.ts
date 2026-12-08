@@ -1,7 +1,6 @@
 import { config } from "../../../package.json";
 import { getString } from "../../utils/locale";
 import { dispatchVtEvent } from "../core/events";
-import { getItemInfo } from "../render/uiRenderer";
 import {
   getContextMenuColors,
   isDarkMode,
@@ -9,6 +8,7 @@ import {
 } from "../render/colorUtils";
 import {
   createEmptyItemInfo,
+  getItemInfo,
   getItemTypeImageSrc,
 } from "../render/itemInfoCache";
 import { createEl } from "../render/dom";

@@ -29,6 +29,7 @@ import {
   MIN_WIDTH,
   setResizeHandleVisible,
 } from "./elements";
+import { shouldAnimateSidebarTransition } from "./animationPolicy";
 import {
   clearEdgeGraceTimer,
   clearLeaveTimer,
@@ -107,6 +108,24 @@ export function areExpandCollapseAnimationsEnabled(): boolean {
 /** Whether the current automatic expansion uses the embedded layout. */
 export function isEmbeddedAutoExpansionEnabled(): boolean {
   return isAutoExpandEnabled() && isAutoExpandEmbeddedEnabled();
+}
+
+/**
+ * Whether sidebar expand/collapse transitions may animate.
+ *
+ * The preference is the single gate for every mode — embedded automatic
+ * expansion, normal hover expansion, manual/pin expansion and the minimal
+ * (compact strip) expand/collapse. The old logic was
+ * `!isEmbeddedAutoExpansionEnabled() || prefEnabled`, so disabling the
+ * preference still animated hover/manual/minimal mode.
+ */
+export function isSidebarExpandAnimationEnabled(): boolean {
+  return shouldAnimateSidebarTransition({
+    prefEnabled: areExpandCollapseAnimationsEnabled(),
+    embeddedAutoExpansion: isEmbeddedAutoExpansionEnabled(),
+    autoExpand: isAutoExpandEnabled(),
+    compactStrip: isCompactStripEnabled(),
+  });
 }
 
 /** Pref `verticalTabs.compactStrip` (default false): 20px minimal bar.
@@ -357,10 +376,9 @@ export function animatePinToggle(
 
   cancelPinAnimation(doc);
   cancelFloatingWrapperAnimation(doc);
-  if (
-    isEmbeddedAutoExpansionEnabled() &&
-    !areExpandCollapseAnimationsEnabled()
-  ) {
+  if (!isSidebarExpandAnimationEnabled()) {
+    // The preference disables the pin/unpin cross-fade for every mode
+    // (embedded, manual and minimal strip): settle immediately.
     finish();
     return;
   }
@@ -648,11 +666,11 @@ export function expandFloatingSidebar(doc: Document): void {
   // Keep the relative "last read" labels aging while VT stays visible.
   startDisplayRefreshTimer();
 
-  // Block hover card until the width expand animation finishes.
-  // The preference only controls embedded automatic expansion. The normal
-  // floating hover animation remains enabled regardless of this setting.
-  const animationsEnabled =
-    !isEmbeddedAutoExpansionEnabled() || areExpandCollapseAnimationsEnabled();
+  // Block hover card until the width expand animation finishes. The
+  // preference is the single gate for every expand mode (embedded automatic,
+  // normal hover, manual and minimal strip): when it is off the panel appears
+  // instantly and no animation-complete wait is needed.
+  const animationsEnabled = isSidebarExpandAnimationEnabled();
   const expandAnimationToken = animationsEnabled ? {} : null;
   getDocState(doc).expandAnimationToken = expandAnimationToken;
   setExpandAnimating(doc, animationsEnabled);
@@ -709,8 +727,7 @@ function performCollapse(doc: Document): void {
   ) as HTMLInputElement | null;
   searchInput?.blur();
 
-  const embeddedAutoExpansion = isEmbeddedAutoExpansionEnabled();
-  const embeddedAnimationsEnabled = areExpandCollapseAnimationsEnabled();
+  const animationsEnabled = isSidebarExpandAnimationEnabled();
   sidebar.style.width = "";
   sidebar.classList.remove("vertical-tabs-sidebar-expanded");
   sidebar.classList.remove("vertical-tabs-sidebar-embedded-expanded");
@@ -731,13 +748,13 @@ function performCollapse(doc: Document): void {
         ":scope > .vertical-tabs-minimal-icon",
       ) as HTMLElement | null)
     : null;
-  if (minimalIcon && (!embeddedAutoExpansion || embeddedAnimationsEnabled)) {
+  if (minimalIcon && animationsEnabled) {
     startMinimalIconFadeIn(doc, minimalIcon);
   }
   // Collapsed now: the minimal 16px strip may apply (prefs changed while
   // expanded never gets the class, so it is applied here on collapse).
   applyCollapsedStripPresentation(doc, true);
-  if (minimalIcon && (!embeddedAutoExpansion || embeddedAnimationsEnabled)) {
+  if (minimalIcon && animationsEnabled) {
     void minimalIcon.offsetHeight;
     minimalIcon.style.opacity = "1";
   }
@@ -812,10 +829,9 @@ function animateFloatingWrapper(doc: Document, expanded: boolean): void {
   const { wrapper } = target;
   cancelFloatingWrapperAnimation(doc);
 
-  if (
-    isEmbeddedAutoExpansionEnabled() &&
-    !areExpandCollapseAnimationsEnabled()
-  ) {
+  if (!isSidebarExpandAnimationEnabled()) {
+    // The preference disables the floating wrapper animation for every mode
+    // (it used to be skipped only for embedded automatic expansion).
     applyFloatingWrapperPresentation(doc);
     return;
   }

@@ -585,6 +585,11 @@ async function handleTabAdded(tabId: string): Promise<void> {
     isNew: _startupRestoreDone,
     readerReleased: false,
   });
+  if (_startupRestoreDone) {
+    for (const win of getMainWindows()) {
+      dispatchVtEvent(win.document, "vertical-tabs:sync-local-change");
+    }
+  }
   // Genuinely new tab (opened after startup restore completed): persist its
   // initial time right away. Otherwise a tab the user never selects again
   // has nothing stored, and the next restart shows "just now" instead of its
@@ -659,12 +664,21 @@ function flushPendingClosedTabs(): void {
 
 function actuallyRemoveClosedTab(tabId: string): void {
   const beforeLength = _openedPDFs.length;
+  const closedPdf = _openedPDFs.find((pdf) => pdf.tabId === tabId);
   _openedPDFs = _openedPDFs.filter((pdf) => pdf.tabId !== tabId);
   _pendingClosedTabIds.delete(tabId);
   if (_openedPDFs.length !== beforeLength) {
     // Notify categoryManager to remove this closed tabId from categories.
     for (const win of getMainWindows()) {
-      dispatchVtEvent(win.document, "vertical-tabs:tab-closed", { tabId });
+      dispatchVtEvent(win.document, "vertical-tabs:tab-closed", {
+        tabId,
+        itemId: closedPdf?.itemId,
+      });
+      if (closedPdf) {
+        dispatchVtEvent(win.document, "vertical-tabs:sync-local-change", {
+          itemId: closedPdf.itemId,
+        });
+      }
     }
     removeLastReadTime(tabId);
     dispatchPDFsChanged();

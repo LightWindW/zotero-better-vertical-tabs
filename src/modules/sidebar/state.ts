@@ -185,11 +185,6 @@ export function clearHoverTimer(doc: Document): void {
   }
 }
 
-/** Currently unused; kept as part of the state/timer helper set. */
-function getLeaveTimer(doc: Document): TimerHandle | null {
-  return getDocState(doc).leaveTimer;
-}
-
 export function setLeaveTimer(doc: Document, timer: TimerHandle | null): void {
   getDocState(doc).leaveTimer = timer;
 }

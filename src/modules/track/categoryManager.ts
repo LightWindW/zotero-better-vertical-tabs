@@ -109,6 +109,8 @@ interface CategoryHandlers {
 }
 
 const HANDLERS_KEY = "__vtCategoryHandlers";
+/** Cleanup for the context menu's delayed outside-mousedown closer. */
+const menuCloseCleanups = new WeakMap<Document, () => void>();
 
 function dispatchDataChanged(doc: Document): void {
   dispatchVtEvent(doc, "vertical-tabs:data-changed");
@@ -123,6 +125,7 @@ async function persist(doc: Document): Promise<void> {
     itemReadTimes: getItemReadTimes(),
   };
   await saveData(_data);
+  dispatchVtEvent(doc, "vertical-tabs:sync-local-change");
   dispatchDataChanged(doc);
 }
 
@@ -372,6 +375,9 @@ function showContextMenu(
     cleanup();
   };
   setTimeout(() => doc.addEventListener("mousedown", closeMenu, true), 150);
+  // Remember the closer so destroyCategoryManager can remove it even when the
+  // menu is closed by teardown instead of a click.
+  menuCloseCleanups.set(doc, cleanup);
 }
 
 function showSaveSuccessAnimation(doc: Document, categoryId: string): void {
@@ -1083,6 +1089,8 @@ export async function initCategoryManager(doc: Document): Promise<void> {
 
 export function destroyCategoryManager(doc: Document): void {
   cleanupOldCategoryHandlers(doc);
+  menuCloseCleanups.get(doc)?.();
+  menuCloseCleanups.delete(doc);
   const menu = doc.getElementById("vertical-tabs-context-menu");
   menu?.remove();
   _data = null;
@@ -1090,6 +1098,19 @@ export function destroyCategoryManager(doc: Document): void {
 
 export function getData(): VerticalTabsData {
   return _data ?? createDefaultData();
+}
+
+export async function applySyncedData(
+  data: VerticalTabsData,
+  doc?: Document,
+): Promise<void> {
+  _data = data;
+  await saveData(data);
+  if (doc) {
+    dispatchDataChanged(doc);
+    return;
+  }
+  for (const win of getMainWindows()) dispatchDataChanged(win.document);
 }
 
 export function cleanupStaleTabIds(doc?: Document): void {

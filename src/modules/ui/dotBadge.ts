@@ -22,8 +22,6 @@ interface BadgeState {
   handler: () => void;
 }
 
-const states = new WeakMap<Document, BadgeState>();
-
 export interface DotBadge {
   init(doc: Document): void;
   destroy(doc: Document): void;
@@ -31,6 +29,12 @@ export interface DotBadge {
 }
 
 export function createDotBadge(options: DotBadgeOptions): DotBadge {
+  // Per-instance state: updateBadge and featuresBadge both initialize on the
+  // SAME document, so a module-level WeakMap made the second init() see the
+  // first badge's entry, early-return and never register its own listeners
+  // (the green dot then never refreshed/cleared).
+  const states = new WeakMap<Document, BadgeState>();
+
   const apply = (doc: Document): void => {
     const on = options.isOn();
     for (const button of doc.querySelectorAll<HTMLElement>(

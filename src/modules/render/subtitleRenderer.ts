@@ -8,8 +8,7 @@
 
 import type { ItemInfo } from "./itemInfoCache";
 import { buildSubtitleValues, type SubtitleFieldId } from "./subtitleFields";
-
-const XHTML_NS = "http://www.w3.org/1999/xhtml";
+import { XHTML_NS } from "./dom";
 
 /** 字段之间的分隔符（与既有副标题一致）。 */
 const SUBTITLE_SEPARATOR = "·";

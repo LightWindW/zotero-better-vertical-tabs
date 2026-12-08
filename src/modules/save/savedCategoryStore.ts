@@ -1,4 +1,5 @@
 import { config } from "../../../package.json";
+import { dispatchVtEvent } from "../core/events";
 
 const SAVED_CATEGORY_VERSION = 1;
 const SAVED_CATEGORY_FILE_NAME = "BVT-saved-categories.json";
@@ -82,10 +83,16 @@ export async function loadSavedCategories(): Promise<SavedCategoryCollection> {
 
 export async function saveSavedCategories(
   collection: SavedCategoryCollection,
+  options: { notifySync?: boolean } = {},
 ): Promise<void> {
   const path = getSavedCategoryFilePath();
   try {
     await IOUtils.writeUTF8(path, JSON.stringify(collection, null, 2));
+    if (options.notifySync !== false) {
+      for (const win of Zotero.getMainWindows()) {
+        dispatchVtEvent(win.document, "vertical-tabs:sync-local-change");
+      }
+    }
   } catch (error) {
     ztoolkit.log("Failed to save saved categories:", error);
   }

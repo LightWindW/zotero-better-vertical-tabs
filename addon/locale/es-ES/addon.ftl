@@ -1,76 +1,24 @@
-menuitem-label = Plantilla de complemento: ejemplos de ayuda
-menupopup-label = Better Vertical Tabs
-menuitem-submenulabel = Plantilla de complemento
-
-menuitem-submenulabel-1 = Autor
-menuitem-submenulabel-1-1 = Combinar y separar
-menuitem-submenulabel-1-1-1 = Combinar nombres - zh
-menuitem-submenulabel-1-1-2 = Separar nombres - zh
-menuitem-submenulabel-1-1-3 = Combinar nombres - en
-menuitem-submenulabel-1-1-4 = Separar nombres - en
-menuitem-submenulabel-1-2 = Intercambiar apellido y nombre
-menuitem-submenulabel-1-3 = Todos los autores en una línea
-menuitem-submenulabel-1-4 = Eliminar guion - en el nombre
-menuitem-submenulabel-1-5 = Introducir nombres
 
 
 
-menuitem-submenulabel-2 = Fecha-ISO
-menuitem-submenulabel-3 = Idioma
-menuitem-submenulabel-4 = Extra-limpiar
-menuitem-submenulabel-5 = Instrucciones de ayuda
 
-menuitem-filemenulabel = Plantilla de complemento: elemento del menú Archivo
+
 prefs-title = Better Vertical Tabs
-prefs-table-title = Título
-prefs-table-detail = Detalle
-tabpanel-lib-tab-label = Pestaña de biblioteca
-tabpanel-reader-tab-label = Pestaña de lector
 
 # Diálogo: introducción manual de autores
-dialog-input-title = Introducir nombres de autores
-dialog-input-column = Seleccionar modo de columna
-dialog-input-column-single = Una columna: combinar nombres
-dialog-input-column-double = Dos columnas: separar nombres
-dialog-input-name-order = Seleccionar orden de nombres
-dialog-input-name-order-note = Nota: los nombres chinos pueden ignorar esta opción; los nombres en inglés requieren seleccionar el orden
-dialog-input-surname-first = Apellido + Nombre (apellido primero)
-dialog-input-given-first = Nombre + Apellido (nombre primero)
-dialog-input-enter-authors = Introducir todos los autores
-dialog-input-enter-authors-hint = Los nombres chinos no necesitan separadores; en inglés, use espacios entre apellido y nombre<br/>Cada autor en una línea distinta
-dialog-input-placeholder = Introducir autores...
 
 # Diálogo: todos los autores en una línea
-dialog-oneline-title = Editar todos los autores en una línea
-dialog-oneline-separator = Seleccionar separador de autores
-dialog-oneline-separator-comma = Coma de medio ancho ,
-dialog-oneline-separator-semicolon = Punto y coma de medio ancho ;
-dialog-oneline-separator-comma-fw = Coma de ancho completo ，
-dialog-oneline-separator-semicolon-fw = Punto y coma de ancho completo ；
-dialog-oneline-separator-other = Otro:
-dialog-oneline-column = Seleccionar modo de columna
-dialog-oneline-column-single = Una columna: combinar nombres
-dialog-oneline-column-double = Dos columnas: separar nombres
 
 # Botones comunes de diálogos
-dialog-confirm = Confirmar
-dialog-cancel = Cancelar
 
 # Diálogo: ayuda
-dialog-help-title = Ayuda de Better Vertical Tabs
-dialog-help-heading = Ayuda
-dialog-help-content = Este complemento está diseñado para editar metadatos de elementos de forma masiva y manual. Tenga en cuenta que en el formato de dos campos de Zotero el orden es apellido + nombre; en el modo de un solo campo es nombre + espacio + apellido.<br/><br/>Funciones:<br/><br/>-1. Corrección de nombres de autor<br/><br/>&nbsp;&nbsp;&nbsp;&nbsp;-1.1 Combinar y separar nombres de autor<br/>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- Use métodos diferentes para literatura en chino y en inglés<br/>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Dos campos: apellido primero; Un campo: chino mantiene apellido primero, inglés mantiene nombre primero<br/><br/>&nbsp;&nbsp;&nbsp;&nbsp;-1.2 Cambiar el orden de los nombres de autor (recomendado en modo de dos campos; en modo de un campo se usa el primer espacio para separar)<br/><br/>&nbsp;&nbsp;&nbsp;&nbsp;-1.3 Editar cuando todos los autores están en una línea<br/><br/>&nbsp;&nbsp;&nbsp;&nbsp;-1.4 Eliminar guiones en los nombres<br/><br/>&nbsp;&nbsp;&nbsp;&nbsp;-1.5 Introducir manualmente todos los autores con selección de modo de columna<br/><br/>-2. Formato masivo de fechas a ISO YYYY-MM-DD<br/><br/>-3. Edición masiva del idioma, personalizable<br/><br/>-4. Borrado masivo del campo Extra para anotaciones
 dialog-close = Cerrar
 
 # Ventana de progreso Date-ISO
-date-iso-title = Formato de fechas completado
-date-iso-result =
     Actualizados { $updated } elementos, { $noDate } sin fecha, { $skipped } omitidos
 
 # Pestañas verticales
-vertical-tabs-title = PDFs abiertos
 vertical-tabs-empty = No hay PDFs abiertos
-vertical-tabs-category-default = Sin categoría
 vertical-tabs-category-new = Nueva categoría
 vertical-tabs-new-category-dropzone = + Nueva categoría
 
@@ -83,14 +31,12 @@ vertical-tabs-expand-mode-auto = Modo de automática
 vertical-tabs-expand-mode-manual = Modo de manual
 vertical-tabs-expand-mode-minimal = Modo compacto
 
-vertical-tabs-collapse = Contraer barra lateral
 vertical-tabs-expand = Expandir barra lateral
 vertical-tabs-pin = Fijar barra lateral
 vertical-tabs-unpin = Desfijar barra lateral
 vertical-tabs-rename = Renombrar
 vertical-tabs-delete = Eliminar
 vertical-tabs-add-category = Agregar categoría
-vertical-tabs-remove-from-category = Quitar de la categoría
 
 vertical-tabs-authors = Autores
 vertical-tabs-year = Año
@@ -122,6 +68,17 @@ vertical-tabs-overwrite-title = La categoría ya existe
 vertical-tabs-overwrite-confirm = Ya existe una categoría guardada llamada "{ $name }". ¿Desea sobrescribirla?
 vertical-tabs-save-success = Categoría guardada correctamente.
 vertical-tabs-more-menu = Más
+vertical-tabs-sync-cloud = Sincronización entre dispositivos
+vertical-tabs-sync-download = Descargar sincronización
+vertical-tabs-sync-upload = Subir sincronización
+vertical-tabs-sync-hide-icon = Ocultar icono de sincronización
+vertical-tabs-sync-upload-success = Subida completada
+vertical-tabs-sync-download-success = Descarga completada
+vertical-tabs-sync-upload-failed = No se pudo subir. Revisa la carpeta de sincronización e inténtalo de nuevo.
+vertical-tabs-sync-download-failed = No se pudo descargar. Revisa el archivo de sincronización e inténtalo de nuevo.
+vertical-tabs-sync-cloud-time = Fecha del archivo en la nube: { $time }
+vertical-tabs-sync-no-file = Aún no hay archivo de sincronización
+vertical-tabs-sync-disabled = Primero activa la sincronización en Preferencias
 vertical-tabs-import-category = Importar categoría
 vertical-tabs-hide-native-tab-bar = Ocultar pestañas nativas
 vertical-tabs-show-native-tab-bar = Mostrar pestañas nativas

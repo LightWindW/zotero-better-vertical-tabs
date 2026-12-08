@@ -6,8 +6,7 @@
  */
 
 import { svgElement } from "../ui/iconSvgs";
-
-export const XHTML_NS = "http://www.w3.org/1999/xhtml";
+import { XHTML_NS } from "../render/dom";
 
 /** 新建 HTML 元素并设置 class。 */
 export function createPrefsElement<K extends keyof HTMLElementTagNameMap>(

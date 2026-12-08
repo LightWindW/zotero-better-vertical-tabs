@@ -39,6 +39,7 @@ import {
 } from "../sidebar/sidebar";
 
 export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
+  dispatchVtEvent(doc, "vertical-tabs:close-sync-menu");
   const existing = doc.getElementById("vertical-tabs-more-menu");
   if (existing) {
     return;
@@ -287,6 +288,7 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
 
   const closeMoreMenu = (animate: boolean): void => {
     if (!menu.isConnected) return;
+    doc.removeEventListener("vertical-tabs:close-more-menu", closeByRequest);
     anchorEl.removeEventListener("mouseenter", onAnchorEnter);
     anchorEl.removeEventListener("mouseleave", onAnchorLeave);
     menu.removeEventListener("mouseenter", onMenuEnter);
@@ -298,13 +300,22 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
     }
     if (!animate) {
       menu.remove();
-      setContextMenuOpen(doc, false);
+      if (!doc.getElementById("vertical-tabs-sync-menu")) {
+        setContextMenuOpen(doc, false);
+      }
       return;
     }
     // Shared close path: leave keyframes + 300ms fallback; removes the element
     // and releases the menu-open flag no matter whether animationend arrives.
-    animatePopupClose(menu, () => setContextMenuOpen(doc, false));
+    animatePopupClose(menu, () => {
+      if (!doc.getElementById("vertical-tabs-sync-menu")) {
+        setContextMenuOpen(doc, false);
+      }
+    });
   };
+
+  const closeByRequest = () => closeMoreMenu(true);
+  doc.addEventListener("vertical-tabs:close-more-menu", closeByRequest);
 
   const closeMenu = (e: MouseEvent) => {
     if (!menu.isConnected) {

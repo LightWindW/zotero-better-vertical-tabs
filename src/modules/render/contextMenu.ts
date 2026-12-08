@@ -98,7 +98,6 @@ export function closeTabsAnimated(doc: Document, tabIds: string[]): void {
 // ── Item right-click context menu ──
 
 interface MenuShell {
-  menu: HTMLElement;
   addItem: (label: string, action: () => void) => void;
   addDivider: () => void;
   /** Append to the document, clamp inside the window, animate open, and wire
@@ -211,7 +210,7 @@ function createMenuShell(doc: Document, x: number, y: number): MenuShell {
     }, 150);
   };
 
-  return { menu, addItem, addDivider, open };
+  return { addItem, addDivider, open };
 }
 
 export function showItemContextMenu(

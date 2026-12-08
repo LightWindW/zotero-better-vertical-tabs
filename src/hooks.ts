@@ -5,6 +5,11 @@ import { createZToolkit } from "./utils/ztoolkit";
 import { destroyVerticalTabs, initVerticalTabs } from "./modules/core";
 import { migrateLegacyPluginPrefs } from "./modules/core/prefMigration";
 import { restorePaneAfterReload } from "./modules/update/keepPane";
+import {
+  flushSyncBeforeClose,
+  registerSyncShutdown,
+  unregisterSyncShutdown,
+} from "./modules/sync/syncService";
 
 async function onStartup() {
   await Promise.all([
@@ -14,6 +19,7 @@ async function onStartup() {
   ]);
 
   initLocale();
+  registerSyncShutdown();
 
   // Older builds wrote tabHeight/pinned/width/categoryColors to the wrong
   // (double-prefixed) pref branch. Move those values to the real branch before
@@ -57,12 +63,15 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
+  await flushSyncBeforeClose();
   destroyVerticalTabs(win);
   ztoolkit.unregisterAll();
   addon.data.dialog?.window?.close();
 }
 
-function onShutdown(): void {
+async function onShutdown(): Promise<void> {
+  await flushSyncBeforeClose();
+  unregisterSyncShutdown();
   for (const win of Zotero.getMainWindows()) {
     destroyVerticalTabs(win);
   }

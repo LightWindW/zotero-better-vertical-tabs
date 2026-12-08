@@ -11,6 +11,11 @@ declare namespace _ZoteroTypes {
       "verticalTabs.pinned": boolean;
       "verticalTabs.width": number;
       "verticalTabs.categoryColors": string;
+      "verticalTabs.syncEnabled": boolean;
+      "verticalTabs.syncIconHidden": boolean;
+      "verticalTabs.syncPath": string;
+      "verticalTabs.syncUncategorized": boolean;
+      "verticalTabs.syncSavedCategories": boolean;
       "verticalTabs.showExtra": boolean;
       "verticalTabs.showReaderLoadedIndicator": boolean;
       "verticalTabs.autoCloseEnabled": boolean;

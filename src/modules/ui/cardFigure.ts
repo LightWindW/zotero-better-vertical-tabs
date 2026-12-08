@@ -320,6 +320,66 @@ export async function hasCardFigure(itemId: number): Promise<boolean> {
   }
 }
 
+export async function listCardFigureItemIds(): Promise<number[]> {
+  const ids: number[] = [];
+  try {
+    const paths = await IOUtils.getChildren(getFiguresDirectory());
+    for (const path of paths) {
+      if (!path.toLowerCase().endsWith(".png")) continue;
+      const name = PathUtils.filename(path);
+      const id = Number(name.slice(0, -4));
+      if (Number.isInteger(id) && id > 0) ids.push(id);
+    }
+  } catch (error) {
+    if ((error as any)?.name !== "NotFoundError") {
+      ztoolkit.log("Failed to list card figures:", error);
+    }
+  }
+  return ids;
+}
+
+export async function readCardFigureBytes(
+  itemId: number,
+): Promise<Uint8Array | null> {
+  if (!Number.isInteger(itemId) || itemId <= 0) return null;
+  try {
+    const bytes = await IOUtils.read(
+      getFigurePath(getCardFigureItemId(itemId)),
+    );
+    return isPng(bytes) ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getCardFigureDigest(
+  itemId: number,
+): Promise<string | null> {
+  if (!Number.isInteger(itemId) || itemId <= 0) return null;
+  try {
+    return await IOUtils.computeHexDigest(
+      getFigurePath(getCardFigureItemId(itemId)),
+      "sha256",
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function importCardFigureBytes(
+  itemId: number,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  if (!Number.isInteger(itemId) || itemId <= 0 || !isPng(bytes)) return false;
+  try {
+    await savePng(itemId, bytes);
+    return true;
+  } catch (error) {
+    ztoolkit.log("Failed to import card figure:", error);
+    return false;
+  }
+}
+
 export async function deleteCardFigure(itemId: number): Promise<boolean> {
   if (!Number.isInteger(itemId) || itemId <= 0) return false;
   const stableItemId = getCardFigureItemId(itemId);
@@ -327,6 +387,11 @@ export async function deleteCardFigure(itemId: number): Promise<boolean> {
   try {
     if (await IOUtils.exists(path)) await IOUtils.remove(path);
     invalidateFigureCache(stableItemId);
+    for (const win of Zotero.getMainWindows()) {
+      dispatchVtEvent(win.document, "vertical-tabs:sync-local-change", {
+        itemId: stableItemId,
+      });
+    }
     return true;
   } catch (error) {
     ztoolkit.log("Failed to delete card figure:", error);
@@ -359,6 +424,11 @@ export async function clearCardFigures(): Promise<number[]> {
   }
   // Reads that raced the deletion loop must not leave stale entries behind.
   invalidateFigureCache();
+  if (ids.length) {
+    for (const win of Zotero.getMainWindows()) {
+      dispatchVtEvent(win.document, "vertical-tabs:sync-local-change");
+    }
+  }
   return ids;
 }
 
@@ -380,6 +450,9 @@ export async function captureCardFigure(
     const stableItemId = getCardFigureItemId(itemId);
     await savePng(stableItemId, bytes);
     dispatchVtEvent(doc, "vertical-tabs:card-figure-updated", {
+      itemId: stableItemId,
+    });
+    dispatchVtEvent(doc, "vertical-tabs:sync-local-change", {
       itemId: stableItemId,
     });
     return true;

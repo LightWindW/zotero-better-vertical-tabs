@@ -87,6 +87,7 @@ export const collapsedStyles = `    #${SIDEBAR_ID}.vertical-tabs-sidebar-floatin
     /* Fade right-side content during the last 5px of collapse (40px -> 35px) */
     #${SIDEBAR_ID} .vertical-tabs-search,
     #${SIDEBAR_ID} .vertical-tabs-more-btn,
+    #${SIDEBAR_ID} .vertical-tabs-sync-btn,
     #${SIDEBAR_ID} .vertical-tabs-category-name,
     #${SIDEBAR_ID} .vertical-tabs-count,
     #${SIDEBAR_ID} .vertical-tabs-item-content,
