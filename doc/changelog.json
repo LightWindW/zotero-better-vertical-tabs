@@ -1,6 +1,42 @@
 {
   "versions": [
     {
+      "version": "1.2.80",
+      "date": "2026-12-09",
+      "entries": [
+        {
+          "type": "new",
+          "zh": "多设备标签同步（Beta）：跨设备同步垂直侧边栏的标签和分类。在插件首选项中手动开启，并确保各设备的 Zotero 数据库与插件配置文件保持同步。该功能处于 Beta 阶段，遇到问题请反馈。",
+          "en": "Sync your vertical sidebar tabs and categories across devices. Enable it manually in the plugin preferences, and make sure your Zotero database and plugin config file are synced on all devices. This feature is in beta — please report any issues you run into.",
+          "es": "Sincroniza las pestañas y categorías de la barra lateral vertical entre dispositivos. Actívala manualmente en las preferencias del complemento y asegúrate de que la base de datos de Zotero y el archivo de configuración del complemento estén sincronizados en todos los dispositivos. Esta función está en beta: informa de cualquier problema que encuentres."
+        },
+        {
+          "type": "new",
+          "zh": "更顺滑的侧边栏拖拽：在非自动展开模式下，可直接在收起的侧边栏上拖动来展开，释放后保持固定；固定状态下也可拖动变窄直至收起，收起或展开不再需要每次都点固定按钮。",
+          "en": "In non-auto-expand mode, you can now drag directly on a collapsed sidebar to expand it, and it stays pinned after you release. You can also drag the sidebar narrower while pinned until it collapses — no more reaching for the pin icon every time you collapse or expand the sidebar.",
+          "es": "En el modo sin expansión automática, ahora puedes arrastrar directamente sobre una barra lateral contraída para expandirla y se mantiene fijada al soltar. También puedes arrastrarla para hacerla más estrecha mientras está fijada hasta que se contraiga; ya no necesitas pulsar el icono de fijar cada vez que la contraes o expandes."
+        },
+        {
+          "type": "optimize",
+          "zh": "全新首选项界面：插件首选项页面重新设计，布局更清晰、操作更直观。",
+          "en": "The plugin preferences page has been redesigned for a cleaner layout and a more intuitive experience",
+          "es": "La página de preferencias del complemento se ha rediseñado para ofrecer un diseño más limpio y una experiencia más intuitiva."
+        },
+        {
+          "type": "fix",
+          "zh": "条目面板重叠：修复在堆叠布局下垂直侧边栏遮挡 zotero-item-pane 的问题。",
+          "en": "Fixed the vertical sidebar obscuring zotero-item-pane (stacked layout)",
+          "es": "Corregido que la barra lateral vertical ocultara zotero-item-pane (diseño apilado)."
+        },
+        {
+          "type": "fix",
+          "zh": "展开时宽度跳变：修复拖动加宽侧边栏时宽度突然缩小的问题。",
+          "en": "Fixed the sidebar width suddenly shrinking when dragging to widen it",
+          "es": "Corregido que el ancho de la barra lateral se redujera de repente al arrastrarla para ensancharla."
+        }
+      ]
+    },
+    {
       "version": "1.2.70",
       "date": "2026-11-10",
       "entries": [
