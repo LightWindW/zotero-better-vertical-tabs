@@ -384,10 +384,10 @@ export async function showCard(
 /** Delayed fade-out. `owner` guards: a module can only hide its own card. */
 export function hideCard(
   doc: Document,
-  owner: HoverCardOwner,
+  owner: HoverCardOwner | null,
   delayMs: number,
 ): void {
-  if (_owner && _owner !== owner) return;
+  if (owner && _owner && _owner !== owner) return;
   _showSequence++;
   cancelHide();
   _hideTimer = setTimeout(() => {

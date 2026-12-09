@@ -225,7 +225,15 @@ function updatePinButtonVisual(doc: Document): void {
   }
 }
 
-export function togglePinned(doc: Document): void {
+export function togglePinned(
+  doc: Document,
+  options: {
+    durationMs?: number;
+    targetWidth?: () => number;
+    wrapperTargetWidth?: () => number;
+    beforeFinish?: (doc: Document) => void;
+  } = {},
+): void {
   const newPinned = !isPinned();
   // Mark BEFORE writing the pref: the pinned-pref observer syncs the change
   // to every window — the window where the user clicked is handled right
@@ -234,7 +242,15 @@ export function togglePinned(doc: Document): void {
   _pinToggleHandledDocs.add(doc);
   setPinned(newPinned);
   updatePinButtonVisual(doc);
-  animatePinToggle(doc, newPinned, finishPinToggle);
+  animatePinToggle(
+    doc,
+    newPinned,
+    (finishedDoc) => {
+      options.beforeFinish?.(finishedDoc);
+      finishPinToggle(finishedDoc);
+    },
+    options,
+  );
 }
 
 /**
@@ -347,7 +363,7 @@ export function renderSidebarMode(doc: Document): HTMLElement | null {
     sidebar.style.width = "100%";
     sidebar.style.setProperty("--vt-content-opacity", "1");
     setFloatingExpanded(doc, false);
-    setResizeHandleVisible(doc, false);
+    setResizeHandleVisible(doc, true);
     setWrapperAndSplitter(doc, "pinned");
     // The 1-minute display refresh timer covers the pinned time labels too
     // (the redundant 15-minute pinned timer was removed).

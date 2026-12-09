@@ -1,4 +1,4 @@
-import { SIDEBAR_ID, WRAPPER_ID, SPLITTER_ID } from "./tokens";
+import { MAX_PANEL_WIDTH, SIDEBAR_ID, WRAPPER_ID, SPLITTER_ID } from "./tokens";
 
 /** Auto-split section 7/7 of the sidebar stylesheet. */
 export const overlaysStyles = `      #${SIDEBAR_ID} .vertical-tabs-item-reader-loaded-indicator {
@@ -77,6 +77,8 @@ export const overlaysStyles = `      #${SIDEBAR_ID} .vertical-tabs-item-reader-l
     /* Wrapper and splitter: VT sits in a vbox inside #browser, before #tabs-deck */
     #${WRAPPER_ID} {
       flex-shrink: 0;
+      min-width: 160px;
+      max-width: ${MAX_PANEL_WIDTH};
       overflow: visible;
       position: relative;
       /* Must paint above Zotero's #zotero-tab-cover (position:fixed, z-index:2,
@@ -102,6 +104,14 @@ export const overlaysStyles = `      #${SIDEBAR_ID} .vertical-tabs-item-reader-l
 
     #${SPLITTER_ID}[hidden] {
       display: none !important;
+    }
+
+    /* Zotero positions the stacked pane against the window, outside the
+       browser's flex layout. Move it visually with a transform so the
+       reserved width cannot participate in the native splitter's sizing
+       calculation and feed back into the VT wrapper width. */
+    #zotero-context-pane.stacked {
+      transform: translateX(var(--vt-context-pane-offset, 0px));
     }
 
     /* User preference: settle every sidebar visual change immediately. Keep

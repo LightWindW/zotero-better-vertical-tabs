@@ -1,4 +1,28 @@
 {
+  "新增**多设备标签同步**功能，在插件首选项->标签同步中打开同步功能。": {
+    "en": "Added **cross-device tab synchronization**. Enable it under Preferences → Cross-device sync.",
+    "es": "Añadida la **sincronización de pestañas entre dispositivos**. Actívala en Preferencias → Sincronización entre dispositivos."
+  },
+  "该功能支持在多个设备中同步标签、分类、已保存的分类。": {
+    "en": "This feature synchronizes tabs, categories, and saved categories across devices.",
+    "es": "Esta función sincroniza pestañas, categorías y categorías guardadas entre dispositivos."
+  },
+  "使用方式：保证zotero设置“高级”中数据库在多个设备中是同一个数据库并进行同步，这样才能识别统一的条目id。同时需要同步插件的“配置文件”在该首选项下方的按钮处设置配置文件位置，将其放置在同步文件夹中，使用第三方同步工具进行同步即可。": {
+    "en": "Setup: make sure the database in Zotero's Advanced settings is the same across all devices and is synchronized, so item IDs match. You also need to synchronize the plugin's configuration folder: set its location with the button in these preferences, place it in a synced folder, and let your third-party sync service sync it.",
+    "es": "Configuración: asegúrate de que la base de datos de los ajustes avanzados de Zotero sea la misma en todos los dispositivos y esté sincronizada, para que coincidan los ID de los elementos. También debes sincronizar la carpeta de configuración del complemento: define su ubicación con el botón de estas preferencias, colócala en una carpeta sincronizada y deja que tu servicio de sincronización de terceros la sincronice."
+  },
+  "插件会自动同步标签状态并实时更新配置文件，用户也可以在侧边栏搜索框右侧云图标里手动上传、下载配置文件。": {
+    "en": "The plugin automatically synchronizes tab states and updates the configuration file. You can also manually upload or download it from the cloud icon to the right of the sidebar search box.",
+    "es": "El complemento sincroniza automáticamente el estado de las pestañas y actualiza el archivo de configuración. También puedes cargarlo o descargarlo manualmente desde el icono de nube situado a la derecha del cuadro de búsqueda de la barra lateral."
+  },
+  "可能的使用场景：在设备A中看完文献，在设备B中想继续看文献，但仍想要保持一致的侧边栏体验，即可使用该功能。": {
+    "en": "Example: after reading a paper on device A, continue reading it on device B while keeping the sidebar experience consistent.",
+    "es": "Ejemplo: después de leer un artículo en el dispositivo A, continúa leyéndolo en el dispositivo B y conserva la misma experiencia en la barra lateral."
+  },
+  "注意：在此版本中该功能属于beta测试版，使用后如果有问题请反馈。如果不需要使用该功能也可以关闭搜索框右边的云图标，该功能默认关闭。": {
+    "en": "Note: this feature is in beta in this release. Please report any problems. If you do not need it, you can hide the cloud icon beside the search box; synchronization is disabled by default.",
+    "es": "Nota: esta función está en fase beta en esta versión. Informa de cualquier problema. Si no la necesitas, puedes ocultar el icono de nube junto al cuadro de búsqueda; la sincronización está desactivada de forma predeterminada."
+  },
   "新增**插件更新检查**功能。现在在插件首选项页面可以自动检查插件是否有更新版本，并提示用户更新，并新引入功能介绍功能。首选项页面还可以检查不同版本的具体更新日志，并回顾所有版本的功能介绍": {
     "en": "Added the **plugin update check**. The plugin preferences page can now automatically check whether a newer version of the plugin exists and prompt you to update, and it also introduces the new-features feature. From the same page you can review per-version changelogs and browse the feature introductions of every version.",
     "es": "Añadida la **comprobación de actualizaciones del complemento**. La página de preferencias del complemento ahora comprueba automáticamente si existe una versión más reciente y te avisa para actualizar, e incorpora la sección de novedades. Desde esa misma página puedes consultar el registro de cambios de cada versión y repasar las novedades de todas las versiones."

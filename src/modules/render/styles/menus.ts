@@ -142,7 +142,7 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
 
       #${SIDEBAR_ID} .vertical-tabs-resize-handle:hover,
       #${SIDEBAR_ID} .vertical-tabs-resize-handle.active {
-        background: rgba(200, 200, 200, 0.3);
+        background: transparent;
       }
 
       #${SIDEBAR_ID} .vertical-tabs-search {
@@ -188,6 +188,12 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
       #${SIDEBAR_ID} .vertical-tabs-item.active.vt-sidebar-row-hover {
         background: #626262;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+      }
+
+      #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item.active:hover,
+      #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item.active.vt-sidebar-row-hover {
+        background: #626262;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
       }
 
       #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-item.active:hover:not(.vt-sidebar-row-hover) {

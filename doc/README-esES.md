@@ -101,7 +101,27 @@ Haga clic en **«Subtítulo personalizado»** en Preferencias para personalizar 
 
 El subtítulo predeterminado actual es **«Última lectura» + «Primer autor (apellido)» + «Abreviatura de la revista»**.
 
-## 7️⃣ Preferencias
+## 7️⃣ Sincronización entre dispositivos (Beta)
+
+Mantenga su espacio de lectura sincronizado entre dispositivos mediante una carpeta de configuración alojada en un servicio de almacenamiento en la nube de terceros. Se sincronizan las pestañas abiertas, las categorías y su orden, las categorías guardadas y las imágenes de vista previa de las tarjetas flotantes.
+
+**Configuración:**
+
+1. Asegúrese de que todos los dispositivos usan la misma base de datos de la biblioteca de Zotero, para que los identificadores de los elementos coincidan. Iniciar sesión con la misma cuenta de Zotero no garantiza por sí solo que esto se cumpla.
+2. En cada dispositivo, abra las preferencias del complemento → **Sincronización entre dispositivos** y active **Habilitar sincronización de pestañas entre dispositivos**. Esta función beta está desactivada de forma predeterminada.
+3. Haga clic en **Ubicación de la carpeta de configuración** y seleccione una carpeta gestionada por su servicio de nube. Asegúrese de que todos los dispositivos sincronicen la misma carpeta `BetterVerticalTabsSync`. De forma predeterminada, se crea dentro de la carpeta Documentos del sistema. Al cambiar la ubicación, el complemento mueve allí la carpeta existente con todo su contenido.
+4. Elija si desea sincronizar las pestañas sin categoría y las categorías guardadas. Ambas opciones están activadas de forma predeterminada.
+
+**Cómo funciona:**
+
+- Los cambios locales en pestañas o categorías se cargan cuando pasan **30 segundos** sin nuevos cambios. Los cambios pendientes también se cargan al cerrar Zotero normalmente.
+- El complemento busca cambios al iniciar Zotero y cuando la ventana vuelve a estar activa. También usa notificaciones de cambios en archivos y comprobaciones periódicas de baja frecuencia para detectar cambios de otros dispositivos.
+- Haga clic en el **icono de nube** de la parte superior de la barra lateral para **Subir sincronización** o **Descargar sincronización** manualmente y consultar la hora de la última actualización del archivo.
+- Los cambios se combinan registro por registro. En la medida de lo posible se conservan los cambios en pestañas distintas; si varios dispositivos modifican el mismo registro, prevalece el cambio más reciente. Varias pestañas abiertas del mismo elemento de Zotero se consideran una sola pestaña sincronizada.
+
+La carpeta de sincronización contiene `BVT-vertical-tabs-sync.json` y la carpeta de imágenes `Tab preview figs`. Sincronice la carpeta completa. La transferencia entre dispositivos depende del cliente y del servicio de nube que utilice.
+
+## 8️⃣ Preferencias
 
 El complemento ofrece las siguientes preferencias (`Editar` → `Preferencias` → `Better Vertical Tabs`):
 

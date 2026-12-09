@@ -15,302 +15,334 @@
     data-l10n-id="pref-vertical-tabs-enabled"
   />
 
-  <html:div style="margin-top: 12px; margin-bottom: 4px">
-    <html:label
-      style="font-weight: 600"
-      data-l10n-id="pref-vertical-tabs-custom-options"
-    />
-  </html:div>
-
-  <html:div
-    style="display: flex; align-items: center; gap: 8px; margin-left: 4px"
-  >
-    <html:label data-l10n-id="pref-vertical-tabs-tab-height-label" />
-    <menulist id="zotero-prefpane-__addonRef__-tab-height">
-      <menupopup>
-        <menuitem
-          value="compact"
-          data-l10n-id="pref-vertical-tabs-tab-height-compact"
-        />
-        <menuitem
-          value="loose"
-          data-l10n-id="pref-vertical-tabs-tab-height-loose"
-        />
-        <menuitem
-          value="extraLoose"
-          data-l10n-id="pref-vertical-tabs-tab-height-extra-loose"
-        />
-      </menupopup>
-    </menulist>
-  </html:div>
-
-  <html:div style="margin-top: 6px; margin-left: 4px">
-    <html:button
-      id="__addonRef__-custom-subtitle"
-      data-l10n-id="pref-vertical-tabs-custom-subtitle"
-      style="padding: 4px 12px; cursor: pointer"
-    />
-  </html:div>
-
-  <checkbox
-    id="zotero-prefpane-__addonRef__-show-extra"
-    preference="verticalTabs.showExtra"
-    data-l10n-id="pref-vertical-tabs-show-extra"
-  />
-
-  <checkbox
-    id="zotero-prefpane-__addonRef__-enable-blur"
-    preference="verticalTabs.enableBlur"
-    data-l10n-id="pref-vertical-tabs-enable-blur"
-  />
-
-  <checkbox
-    id="zotero-prefpane-__addonRef__-auto-expand-embedded"
-    preference="verticalTabs.autoExpandEmbedded"
-    data-l10n-id="pref-vertical-tabs-auto-expand-embedded"
-  />
-
-  <checkbox
-    id="zotero-prefpane-__addonRef__-apply-expand-collapse-animation"
-    preference="verticalTabs.applyExpandCollapseAnimation"
-    data-l10n-id="pref-vertical-tabs-apply-expand-collapse-animation"
-    style="margin-bottom: 12px"
-  />
-
-  <html:div style="margin-top: 12px; margin-bottom: 4px">
-    <html:label
-      style="font-weight: 600"
-      data-l10n-id="pref-vertical-tabs-reader-memory"
-    />
-  </html:div>
-
-  <checkbox
-    id="zotero-prefpane-__addonRef__-show-reader-loaded-indicator"
-    preference="verticalTabs.showReaderLoadedIndicator"
-    data-l10n-id="pref-vertical-tabs-show-reader-loaded-indicator"
-  />
-
-  <html:div
-    style="display: flex; align-items: center; gap: 6px; margin-top: 4px"
-  >
-    <checkbox
-      id="zotero-prefpane-__addonRef__-release-reader-enabled"
-      preference="verticalTabs.releaseReaderEnabled"
-      data-l10n-id="pref-vertical-tabs-release-reader-enabled"
-    />
-    <html:input
-      type="number"
-      id="__addonRef__-release-reader-minutes"
-      preference="verticalTabs.releaseReaderMinutes"
-      min="1"
-      max="1440"
-      style="width: 60px"
-    />
-    <html:label
-      for="__addonRef__-release-reader-minutes"
-      data-l10n-id="pref-vertical-tabs-release-reader-minutes-label"
-    />
-  </html:div>
-
-  <html:div
-    style="font-size: 11px; color: #888; margin-top: 2px"
-    data-l10n-id="pref-vertical-tabs-release-reader-hint"
-  />
-
-  <html:div
-    style="display: flex; align-items: center; gap: 6px; margin-top: 4px"
-  >
-    <checkbox
-      id="zotero-prefpane-__addonRef__-auto-close-enabled"
-      preference="verticalTabs.autoCloseEnabled"
-      data-l10n-id="pref-vertical-tabs-auto-close-enabled"
-    />
-    <html:input
-      type="number"
-      id="__addonRef__-auto-close-days"
-      preference="verticalTabs.autoCloseDays"
-      min="1"
-      max="365"
-      style="width: 60px"
-    />
-    <html:label
-      for="__addonRef__-auto-close-days"
-      data-l10n-id="pref-vertical-tabs-auto-close-days-label"
-    />
-  </html:div>
-
-  <checkbox
-    id="zotero-prefpane-__addonRef__-protect-categorized-tabs"
-    preference="verticalTabs.protectCategorizedTabs"
-    data-l10n-id="pref-vertical-tabs-protect-categorized-tabs"
-  />
-  <html:div
-    style="font-size: 11px; color: #888; margin-top: 2px; margin-bottom: 12px"
-    data-l10n-id="pref-vertical-tabs-protect-categorized-tabs-hint"
-  />
-
-  <html:div style="margin-top: 12px; margin-bottom: 4px">
-    <html:label
-      style="font-weight: 600"
-      data-l10n-id="pref-vertical-tabs-sync"
-    />
-  </html:div>
-  <checkbox
-    id="zotero-prefpane-__addonRef__-sync-enabled"
-    preference="verticalTabs.syncEnabled"
-    data-l10n-id="pref-vertical-tabs-sync-enabled"
-  />
-  <html:div
-    id="__addonRef__-sync-options"
-    hidden="true"
-    style="margin-left: 4px; margin-bottom: 12px"
-  >
-    <html:div
-      style="display: flex; align-items: center; gap: 8px; margin: 4px 0"
-    >
-      <html:button
-        id="__addonRef__-sync-path-button"
-        data-l10n-id="pref-vertical-tabs-sync-path-button"
-        style="padding: 4px 10px; cursor: pointer"
-      />
-      <html:span
-        id="__addonRef__-sync-path-label"
-        style="font-size: 11px; color: #888; overflow-wrap: anywhere"
+  <html:div class="vt-prefs-section vt-prefs-section-custom">
+    <html:div class="vt-prefs-section-title">
+      <html:label
+        style="font-weight: 600"
+        data-l10n-id="pref-vertical-tabs-custom-options"
       />
     </html:div>
-    <checkbox
-      id="zotero-prefpane-__addonRef__-sync-uncategorized"
-      preference="verticalTabs.syncUncategorized"
-      data-l10n-id="pref-vertical-tabs-sync-uncategorized"
-    />
-    <checkbox
-      id="zotero-prefpane-__addonRef__-sync-saved-categories"
-      preference="verticalTabs.syncSavedCategories"
-      data-l10n-id="pref-vertical-tabs-sync-saved-categories"
-    />
-  </html:div>
+    <html:div class="vt-prefs-section-body">
+      <html:div
+        style="display: flex; align-items: center; gap: 8px; margin-left: 4px"
+      >
+        <html:label data-l10n-id="pref-vertical-tabs-tab-height-label" />
+        <menulist id="zotero-prefpane-__addonRef__-tab-height">
+          <menupopup>
+            <menuitem
+              value="compact"
+              data-l10n-id="pref-vertical-tabs-tab-height-compact"
+            />
+            <menuitem
+              value="loose"
+              data-l10n-id="pref-vertical-tabs-tab-height-loose"
+            />
+            <menuitem
+              value="extraLoose"
+              data-l10n-id="pref-vertical-tabs-tab-height-extra-loose"
+            />
+          </menupopup>
+        </menulist>
+      </html:div>
 
-  <html:div style="margin-top: 8px; margin-bottom: 12px">
-    <html:label
-      style="font-weight: 600"
-      data-l10n-id="pref-vertical-tabs-category-colors"
-    />
-    <html:div
-      style="font-size: 11px; color: #888; margin-top: 2px"
-      data-l10n-id="pref-vertical-tabs-category-colors-hint"
-    />
-    <html:table style="margin-top: 4px; border-collapse: collapse">
-      <html:tr>
-        <html:td style="padding: 3px 6px; font-size: 12px">1</html:td>
-        <html:td>
-          <html:div
-            style="
-              width: 40px;
-              height: 20px;
-              background: #f2f2f2;
-              border: 1px solid #999;
-              border-radius: 3px;
-            "
-          ></html:div>
-        </html:td>
-        <html:td
-          style="padding: 3px 6px; font-size: 12px; color: #888"
-          data-l10n-id="pref-vertical-tabs-category-colors-default"
+      <html:div style="margin-top: 6px; margin-left: 4px">
+        <html:button
+          id="__addonRef__-custom-subtitle"
+          data-l10n-id="pref-vertical-tabs-custom-subtitle"
+          style="padding: 4px 12px; cursor: pointer"
         />
-      </html:tr>
-      <html:tr>
-        <html:td style="padding: 3px 6px; font-size: 12px">2</html:td>
-        <html:td>
-          <html:input
-            type="text"
-            id="__addonRef__-cat-color-2"
-            style="width: 80px"
-            value="#BCD5C7"
-          />
-        </html:td>
-      </html:tr>
-      <html:tr>
-        <html:td style="padding: 3px 6px; font-size: 12px">3</html:td>
-        <html:td>
-          <html:input
-            type="text"
-            id="__addonRef__-cat-color-3"
-            style="width: 80px"
-            value="#C0D0D0"
-          />
-        </html:td>
-      </html:tr>
-      <html:tr>
-        <html:td style="padding: 3px 6px; font-size: 12px">4</html:td>
-        <html:td>
-          <html:input
-            type="text"
-            id="__addonRef__-cat-color-4"
-            style="width: 80px"
-            value="#E0DBD7"
-          />
-        </html:td>
-      </html:tr>
-      <html:tr>
-        <html:td style="padding: 3px 6px; font-size: 12px">5</html:td>
-        <html:td>
-          <html:input
-            type="text"
-            id="__addonRef__-cat-color-5"
-            style="width: 80px"
-            value="#DEBFAE"
-          />
-        </html:td>
-      </html:tr>
-      <html:tr>
-        <html:td style="padding: 3px 6px; font-size: 12px">6</html:td>
-        <html:td>
-          <html:input
-            type="text"
-            id="__addonRef__-cat-color-6"
-            style="width: 80px"
-            value="#E3C1C5"
-          />
-        </html:td>
-      </html:tr>
-    </html:table>
-  </html:div>
+      </html:div>
 
-  <html:div style="margin-top: 16px">
-    <html:label
-      style="font-weight: 600"
-      data-l10n-id="pref-vertical-tabs-debug"
-    />
-    <html:div
-      style="display: flex; align-items: center; gap: 8px; margin-top: 4px"
-    >
-      <html:button
-        id="__addonRef__-clear-vt-data"
-        data-l10n-id="pref-vertical-tabs-clear-data"
-        style="padding: 4px 12px; cursor: pointer"
+      <checkbox
+        id="zotero-prefpane-__addonRef__-show-extra"
+        preference="verticalTabs.showExtra"
+        data-l10n-id="pref-vertical-tabs-show-extra"
       />
-      <html:button
-        id="__addonRef__-delete-saved-categories"
-        data-l10n-id="pref-vertical-tabs-delete-saved-categories"
-        style="padding: 4px 12px; cursor: pointer"
+
+      <checkbox
+        id="zotero-prefpane-__addonRef__-enable-blur"
+        preference="verticalTabs.enableBlur"
+        data-l10n-id="pref-vertical-tabs-enable-blur"
       />
-      <html:button
-        id="__addonRef__-clear-card-figures"
-        data-l10n-id="pref-vertical-tabs-clear-card-figures"
-        style="padding: 4px 12px; cursor: pointer"
+
+      <checkbox
+        id="zotero-prefpane-__addonRef__-auto-expand-embedded"
+        preference="verticalTabs.autoExpandEmbedded"
+        data-l10n-id="pref-vertical-tabs-auto-expand-embedded"
+      />
+
+      <checkbox
+        id="zotero-prefpane-__addonRef__-apply-expand-collapse-animation"
+        preference="verticalTabs.applyExpandCollapseAnimation"
+        data-l10n-id="pref-vertical-tabs-apply-expand-collapse-animation"
+        style="margin-bottom: 12px"
       />
     </html:div>
-    <html:div
-      style="font-size: 11px; color: #888; margin-top: 4px"
-      data-l10n-id="pref-vertical-tabs-clear-data-hint"
-    />
-    <html:div
-      style="font-size: 11px; color: #888; margin-top: 2px"
-      data-l10n-id="pref-vertical-tabs-delete-saved-categories-hint"
-    />
-    <html:div
-      style="font-size: 11px; color: #888; margin-top: 2px"
-      data-l10n-id="pref-vertical-tabs-clear-card-figures-hint"
-    />
+  </html:div>
+
+  <html:div class="vt-prefs-section vt-prefs-section-reader">
+    <html:div class="vt-prefs-section-title">
+      <html:label
+        style="font-weight: 600"
+        data-l10n-id="pref-vertical-tabs-reader-memory"
+      />
+    </html:div>
+    <html:div class="vt-prefs-section-body">
+      <checkbox
+        id="zotero-prefpane-__addonRef__-show-reader-loaded-indicator"
+        preference="verticalTabs.showReaderLoadedIndicator"
+        data-l10n-id="pref-vertical-tabs-show-reader-loaded-indicator"
+      />
+
+      <html:div
+        style="display: flex; align-items: center; gap: 6px; margin-top: 4px"
+      >
+        <checkbox
+          id="zotero-prefpane-__addonRef__-release-reader-enabled"
+          preference="verticalTabs.releaseReaderEnabled"
+          data-l10n-id="pref-vertical-tabs-release-reader-enabled"
+        />
+        <html:input
+          type="number"
+          id="__addonRef__-release-reader-minutes"
+          preference="verticalTabs.releaseReaderMinutes"
+          min="1"
+          max="1440"
+          style="width: 60px"
+        />
+        <html:label
+          for="__addonRef__-release-reader-minutes"
+          data-l10n-id="pref-vertical-tabs-release-reader-minutes-label"
+        />
+      </html:div>
+
+      <html:div
+        style="font-size: 11px; color: #888; margin-top: 2px"
+        data-l10n-id="pref-vertical-tabs-release-reader-hint"
+      />
+
+      <html:div
+        style="display: flex; align-items: center; gap: 6px; margin-top: 4px"
+      >
+        <checkbox
+          id="zotero-prefpane-__addonRef__-auto-close-enabled"
+          preference="verticalTabs.autoCloseEnabled"
+          data-l10n-id="pref-vertical-tabs-auto-close-enabled"
+        />
+        <html:input
+          type="number"
+          id="__addonRef__-auto-close-days"
+          preference="verticalTabs.autoCloseDays"
+          min="1"
+          max="365"
+          style="width: 60px"
+        />
+        <html:label
+          for="__addonRef__-auto-close-days"
+          data-l10n-id="pref-vertical-tabs-auto-close-days-label"
+        />
+      </html:div>
+
+      <checkbox
+        id="zotero-prefpane-__addonRef__-protect-categorized-tabs"
+        preference="verticalTabs.protectCategorizedTabs"
+        data-l10n-id="pref-vertical-tabs-protect-categorized-tabs"
+      />
+      <html:div
+        style="
+          font-size: 11px;
+          color: #888;
+          margin-top: 2px;
+          margin-bottom: 12px;
+        "
+        data-l10n-id="pref-vertical-tabs-protect-categorized-tabs-hint"
+      />
+    </html:div>
+  </html:div>
+
+  <html:div class="vt-prefs-section vt-prefs-section-sync">
+    <html:div class="vt-prefs-section-title">
+      <html:label
+        style="font-weight: 600"
+        data-l10n-id="pref-vertical-tabs-sync"
+      />
+    </html:div>
+    <html:div class="vt-prefs-section-body">
+      <checkbox
+        id="zotero-prefpane-__addonRef__-sync-enabled"
+        preference="verticalTabs.syncEnabled"
+        data-l10n-id="pref-vertical-tabs-sync-enabled"
+      />
+      <html:div
+        id="__addonRef__-sync-hint"
+        style="
+          font-size: 11px;
+          color: #888;
+          margin: 2px 0 8px 4px;
+          line-height: 1.4;
+        "
+      />
+      <html:div
+        id="__addonRef__-sync-options"
+        hidden="true"
+        style="margin-left: 4px; margin-bottom: 12px"
+      >
+        <html:div
+          style="display: flex; align-items: center; gap: 8px; margin: 4px 0"
+        >
+          <html:button
+            id="__addonRef__-sync-path-button"
+            data-l10n-id="pref-vertical-tabs-sync-path-button"
+            style="padding: 4px 10px; cursor: pointer"
+          />
+          <html:span
+            id="__addonRef__-sync-path-label"
+            style="font-size: 11px; color: #888; overflow-wrap: anywhere"
+          />
+        </html:div>
+        <checkbox
+          id="zotero-prefpane-__addonRef__-sync-uncategorized"
+          preference="verticalTabs.syncUncategorized"
+          data-l10n-id="pref-vertical-tabs-sync-uncategorized"
+        />
+        <checkbox
+          id="zotero-prefpane-__addonRef__-sync-saved-categories"
+          preference="verticalTabs.syncSavedCategories"
+          data-l10n-id="pref-vertical-tabs-sync-saved-categories"
+        />
+      </html:div>
+    </html:div>
+  </html:div>
+
+  <html:div class="vt-prefs-section vt-prefs-section-colors">
+    <html:div class="vt-prefs-section-title">
+      <html:label
+        style="font-weight: 600"
+        data-l10n-id="pref-vertical-tabs-category-colors"
+      />
+    </html:div>
+    <html:div class="vt-prefs-section-body">
+      <html:div
+        style="font-size: 11px; color: #888; margin-top: 2px"
+        data-l10n-id="pref-vertical-tabs-category-colors-hint"
+      />
+      <html:table style="margin-top: 4px; border-collapse: collapse">
+        <html:tr>
+          <html:td style="padding: 3px 6px; font-size: 12px">1</html:td>
+          <html:td>
+            <html:div
+              style="
+                width: 40px;
+                height: 20px;
+                background: #f2f2f2;
+                border: 1px solid #999;
+                border-radius: 3px;
+              "
+            ></html:div>
+          </html:td>
+          <html:td
+            style="padding: 3px 6px; font-size: 12px; color: #888"
+            data-l10n-id="pref-vertical-tabs-category-colors-default"
+          />
+        </html:tr>
+        <html:tr>
+          <html:td style="padding: 3px 6px; font-size: 12px">2</html:td>
+          <html:td>
+            <html:input
+              type="text"
+              id="__addonRef__-cat-color-2"
+              style="width: 80px"
+              value="#BCD5C7"
+            />
+          </html:td>
+        </html:tr>
+        <html:tr>
+          <html:td style="padding: 3px 6px; font-size: 12px">3</html:td>
+          <html:td>
+            <html:input
+              type="text"
+              id="__addonRef__-cat-color-3"
+              style="width: 80px"
+              value="#C0D0D0"
+            />
+          </html:td>
+        </html:tr>
+        <html:tr>
+          <html:td style="padding: 3px 6px; font-size: 12px">4</html:td>
+          <html:td>
+            <html:input
+              type="text"
+              id="__addonRef__-cat-color-4"
+              style="width: 80px"
+              value="#E0DBD7"
+            />
+          </html:td>
+        </html:tr>
+        <html:tr>
+          <html:td style="padding: 3px 6px; font-size: 12px">5</html:td>
+          <html:td>
+            <html:input
+              type="text"
+              id="__addonRef__-cat-color-5"
+              style="width: 80px"
+              value="#DEBFAE"
+            />
+          </html:td>
+        </html:tr>
+        <html:tr>
+          <html:td style="padding: 3px 6px; font-size: 12px">6</html:td>
+          <html:td>
+            <html:input
+              type="text"
+              id="__addonRef__-cat-color-6"
+              style="width: 80px"
+              value="#E3C1C5"
+            />
+          </html:td>
+        </html:tr>
+      </html:table>
+    </html:div>
+  </html:div>
+
+  <html:div class="vt-prefs-section vt-prefs-section-debug">
+    <html:div class="vt-prefs-section-title">
+      <html:label
+        style="font-weight: 600"
+        data-l10n-id="pref-vertical-tabs-debug"
+      />
+    </html:div>
+    <html:div class="vt-prefs-section-body">
+      <html:div
+        style="display: flex; align-items: center; gap: 8px; margin-top: 4px"
+      >
+        <html:button
+          id="__addonRef__-clear-vt-data"
+          data-l10n-id="pref-vertical-tabs-clear-data"
+          style="padding: 4px 12px; cursor: pointer"
+        />
+        <html:button
+          id="__addonRef__-delete-saved-categories"
+          data-l10n-id="pref-vertical-tabs-delete-saved-categories"
+          style="padding: 4px 12px; cursor: pointer"
+        />
+        <html:button
+          id="__addonRef__-clear-card-figures"
+          data-l10n-id="pref-vertical-tabs-clear-card-figures"
+          style="padding: 4px 12px; cursor: pointer"
+        />
+      </html:div>
+      <html:div
+        style="font-size: 11px; color: #888; margin-top: 4px"
+        data-l10n-id="pref-vertical-tabs-clear-data-hint"
+      />
+      <html:div
+        style="font-size: 11px; color: #888; margin-top: 2px"
+        data-l10n-id="pref-vertical-tabs-delete-saved-categories-hint"
+      />
+      <html:div
+        style="font-size: 11px; color: #888; margin-top: 2px"
+        data-l10n-id="pref-vertical-tabs-clear-card-figures-hint"
+      />
+    </html:div>
   </html:div>
 </groupbox>

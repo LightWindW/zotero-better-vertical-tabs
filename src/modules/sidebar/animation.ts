@@ -32,6 +32,7 @@ import {
 import { shouldAnimateSidebarTransition } from "./animationPolicy";
 import {
   clearEdgeGraceTimer,
+  clearHoverTimer,
   clearLeaveTimer,
   clearWidthObserver,
   getDocState,
@@ -252,11 +253,18 @@ export function attachWidthFadeTracker(
 }
 
 export function startHoverExpandTimer(doc: Document): void {
+  // A resize gesture owns the pointer until mouseup. In particular, a
+  // collapse animation must not turn the still-held pointer into a hover.
+  if (getDocState(doc).resizing) {
+    clearHoverTimer(doc);
+    return;
+  }
   // A pin/strip width animation is driving the widths — don't interfere.
   if (getDocState(doc).pinAnimRaf !== null) return;
   if (getHoverTimer(doc)) return;
   const timer = setTimeout(() => {
     setHoverTimer(doc, null);
+    if (getDocState(doc).resizing) return;
     expandFloatingSidebar(doc);
   }, HOVER_DELAY_MS);
   setHoverTimer(doc, timer);
@@ -354,6 +362,11 @@ export function animatePinToggle(
   doc: Document,
   toPinned: boolean,
   onFinish: (doc: Document) => void,
+  options: {
+    durationMs?: number;
+    targetWidth?: () => number;
+    wrapperTargetWidth?: () => number;
+  } = {},
 ): void {
   const finish = () => {
     const sb = getSidebar(doc);
@@ -393,14 +406,32 @@ export function animatePinToggle(
   const wasExpanded = sidebar.classList.contains(
     "vertical-tabs-sidebar-expanded",
   );
-  const endWidth = toPinned ? getSavedWidth() : getCollapsedStripWidth();
+  const parsedContentOpacity = Number.parseFloat(
+    sidebar.style.getPropertyValue("--vt-content-opacity"),
+  );
+  const startingContentOpacity = Number.isFinite(parsedContentOpacity)
+    ? parsedContentOpacity
+    : wasExpanded
+      ? 1
+      : 0;
+  const defaultEndWidth = toPinned ? getSavedWidth() : getCollapsedStripWidth();
+  const getEndWidth = options.targetWidth ?? (() => defaultEndWidth);
+  const getWrapperEndWidth = options.wrapperTargetWidth ?? getEndWidth;
+  const endWidth = getEndWidth();
+  const wrapperEndWidth = getWrapperEndWidth();
+  const durationMs = Math.max(1, options.durationMs ?? PIN_ANIMATION_MS);
+  const expandFadeMs = Math.min(PIN_EXPAND_CONTENT_FADE_MS, durationMs * 0.5);
+  const collapseFadeMs = Math.min(
+    PIN_COLLAPSE_CONTENT_FADE_MS,
+    durationMs * 0.65,
+  );
   const wrapperFrom =
     wrapper.clientWidth ||
     (toPinned ? getCollapsedStripWidth() : getSavedWidth());
   const sidebarFrom = wasExpanded
     ? sidebar.offsetWidth || wrapperFrom
     : wrapperFrom;
-  if (wrapperFrom === endWidth && sidebarFrom === endWidth) {
+  if (wrapperFrom === wrapperEndWidth && sidebarFrom === endWidth) {
     finish();
     return;
   }
@@ -462,9 +493,7 @@ export function animatePinToggle(
   // IN across the expansion (instead of popping on at the start).
   const shadowFrom = toPinned ? (wasExpanded ? 0.15 : 0) : 0.15;
   const shadowTo = toPinned ? 0.15 : 0;
-  const shadowFadeMs = toPinned
-    ? PIN_ANIMATION_MS
-    : PIN_COLLAPSE_CONTENT_FADE_MS;
+  const shadowFadeMs = toPinned ? durationMs : collapseFadeMs;
 
   const startTime = Date.now();
   // Expand: linear (ease-out made the late phase feel rushed once combined
@@ -475,10 +504,12 @@ export function animatePinToggle(
 
   const step = () => {
     const elapsed = Date.now() - startTime;
-    const t = Math.min(1, elapsed / PIN_ANIMATION_MS);
+    const t = Math.min(1, elapsed / durationMs);
     const eased = ease(t);
-    wrapper.style.width = `${Math.round(wrapperFrom + (endWidth - wrapperFrom) * eased)}px`;
-    sidebar.style.width = `${Math.round(sidebarFrom + (endWidth - sidebarFrom) * eased)}px`;
+    const targetWidth = getEndWidth();
+    const targetWrapperWidth = getWrapperEndWidth();
+    wrapper.style.width = `${Math.round(wrapperFrom + (targetWrapperWidth - wrapperFrom) * eased)}px`;
+    sidebar.style.width = `${Math.round(sidebarFrom + (targetWidth - sidebarFrom) * eased)}px`;
     const shadowT = Math.min(1, elapsed / shadowFadeMs);
     const shadowAlpha = shadowFrom + (shadowTo - shadowFrom) * shadowT;
     sidebar.style.boxShadow = `2px 0 8px rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`;
@@ -490,21 +521,14 @@ export function animatePinToggle(
         // Content fades in across the whole expansion; the icon clears
         // early (first 150ms).
         contentOpacity = t;
-        iconOpacity = Math.max(0, 1 - elapsed / PIN_COLLAPSE_CONTENT_FADE_MS);
+        iconOpacity = Math.max(0, 1 - elapsed / collapseFadeMs);
       } else {
         // Everything fades out together in the first 150ms; the icon fades
         // back in over the last 100ms as the strip reaches minimal width.
-        contentOpacity = Math.max(
-          0,
-          1 - elapsed / PIN_COLLAPSE_CONTENT_FADE_MS,
-        );
+        contentOpacity = Math.max(0, 1 - elapsed / collapseFadeMs);
         iconOpacity = Math.min(
           1,
-          Math.max(
-            0,
-            (elapsed - (PIN_ANIMATION_MS - PIN_EXPAND_CONTENT_FADE_MS)) /
-              PIN_EXPAND_CONTENT_FADE_MS,
-          ),
+          Math.max(0, (elapsed - (durationMs - expandFadeMs)) / expandFadeMs),
         );
       }
       for (const el of contentEls) {
@@ -519,16 +543,20 @@ export function animatePinToggle(
       // already-expanded VT keeps it fully visible (only the width glides);
       // unpinning fades the text out over the first 150ms.
       let opacity: number;
-      if (toPinned && wasExpanded) {
+      if (toPinned && wasExpanded && startingContentOpacity >= 1) {
         opacity = 1;
       } else if (toPinned) {
-        const fadeStart = PIN_ANIMATION_MS - PIN_EXPAND_CONTENT_FADE_MS;
-        opacity =
-          elapsed <= fadeStart
-            ? 0
-            : Math.min(1, (elapsed - fadeStart) / PIN_EXPAND_CONTENT_FADE_MS);
+        if (wasExpanded) {
+          opacity = startingContentOpacity + (1 - startingContentOpacity) * t;
+        } else {
+          const fadeStart = durationMs - expandFadeMs;
+          opacity =
+            elapsed <= fadeStart
+              ? 0
+              : Math.min(1, (elapsed - fadeStart) / expandFadeMs);
+        }
       } else {
-        opacity = Math.max(0, 1 - elapsed / PIN_COLLAPSE_CONTENT_FADE_MS);
+        opacity = Math.max(0, 1 - elapsed / collapseFadeMs);
       }
       sidebar.style.setProperty("--vt-content-opacity", opacity.toFixed(3));
     }

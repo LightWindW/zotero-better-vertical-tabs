@@ -1,4 +1,10 @@
-import { STYLE_ID, SIDEBAR_ID, WRAPPER_ID, SPLITTER_ID } from "./tokens";
+import {
+  MAX_PANEL_WIDTH,
+  STYLE_ID,
+  SIDEBAR_ID,
+  WRAPPER_ID,
+  SPLITTER_ID,
+} from "./tokens";
 import { layoutStyles } from "./layout";
 import { categoriesStyles } from "./categories";
 import { itemsStyles } from "./items";
@@ -36,4 +42,4 @@ export function getStyles(): string {
   return `\n${ALL_STYLES}\n  `;
 }
 
-export { SIDEBAR_ID, WRAPPER_ID, SPLITTER_ID };
+export { MAX_PANEL_WIDTH, SIDEBAR_ID, WRAPPER_ID, SPLITTER_ID };

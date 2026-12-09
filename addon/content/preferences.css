@@ -40,6 +40,89 @@
   background: var(--fill-quarternary);
 }
 
+/* 首选项分区卡片 */
+.vt-prefs-section {
+  overflow: hidden;
+  margin: 12px 0;
+  border: 1px solid var(--color-panedivider);
+  border-radius: 8px;
+  background: #f2f2f2;
+  color: var(--fill-primary);
+}
+
+.vt-prefs-section-title {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-panedivider);
+  background: var(--fill-quinary);
+  font-weight: 600;
+}
+
+.vt-prefs-section-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 10px 14px 12px;
+  background: #f2f2f2;
+}
+
+.vt-prefs-section-body > checkbox {
+  display: -moz-box !important;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin: 2px 0 8px;
+  white-space: nowrap;
+  vertical-align: middle;
+  -moz-box-orient: horizontal;
+  -moz-box-align: center;
+}
+
+.vt-prefs-section-body checkbox {
+  margin-inline: 0;
+}
+
+/* Keep XUL checkbox labels beside their checkbox instead of wrapping below it. */
+.vt-prefs-section-body checkbox,
+.vt-prefs-section-body checkbox label,
+.vt-prefs-section-body checkbox .checkbox-label {
+  flex-shrink: 0;
+  white-space: nowrap !important;
+}
+
+.vt-prefs-section-body checkbox .checkbox-check {
+  flex-shrink: 0;
+}
+
+/* Keep the label adjacent to the check mark in the native XUL control. */
+.vt-prefs-section-body checkbox label,
+.vt-prefs-section-body checkbox .checkbox-label {
+  margin-block: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .vt-prefs-section,
+  .vt-prefs-section-body {
+    background: #303030;
+  }
+}
+
+.vt-prefs-section-body > checkbox:last-child {
+  margin-bottom: 0;
+}
+
+.vt-prefs-section-body > html\:div {
+  margin-left: 0;
+}
+
+.vt-prefs-section-body table {
+  margin-left: 4px;
+}
+
+.vt-prefs-section[hidden],
+.vt-prefs-section-body [hidden] {
+  display: none !important;
+}
+
 .vt-prefs-icon {
   display: block;
   flex: 0 0 auto;

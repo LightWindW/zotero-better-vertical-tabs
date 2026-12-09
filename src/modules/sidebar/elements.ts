@@ -6,13 +6,22 @@
  * module cycle (`animation.ts` must not import `sidebar.ts`). No per-doc state
  * and no animation logic lives here.
  */
-import { SIDEBAR_ID, SPLITTER_ID, WRAPPER_ID } from "../render/styles";
+import {
+  MAX_PANEL_WIDTH,
+  SIDEBAR_ID,
+  SPLITTER_ID,
+  WRAPPER_ID,
+} from "../render/styles";
 import { clearWidthObserver } from "./state";
+import {
+  clearContextPaneOffset,
+  observeContextPaneOffset,
+} from "./contextPaneLayout";
 
 /** Default floating-sidebar width (px); used by the pref migration module. */
 export const DEFAULT_WIDTH = 260;
 export const MIN_WIDTH = 160;
-export const MAX_WIDTH = 800;
+export const MAX_WIDTH = Number.parseInt(MAX_PANEL_WIDTH, 10);
 /** Class of the drag-to-resize handle inside the sidebar. */
 export const RESIZE_HANDLE_CLASS = "vertical-tabs-resize-handle";
 
@@ -43,6 +52,7 @@ export function findOrCreateWrapper(
   let wrapper = doc.getElementById(WRAPPER_ID) as HTMLElement | null;
   let splitter = doc.getElementById(SPLITTER_ID) as HTMLElement | null;
   if (wrapper && splitter) {
+    observeContextPaneOffset(doc, wrapper, splitter);
     return { wrapper, splitter };
   }
 
@@ -90,6 +100,8 @@ export function findOrCreateWrapper(
     wrapper.style.position = "relative";
     wrapper.style.overflow = "visible";
     wrapper.style.flexShrink = "0";
+    wrapper.style.minWidth = `${MIN_WIDTH}px`;
+    wrapper.style.maxWidth = `${MAX_WIDTH}px`;
     safeInsert(wrapper, tabsDeck);
   }
 
@@ -101,6 +113,7 @@ export function findOrCreateWrapper(
     safeInsert(splitter, tabsDeck);
   }
 
+  observeContextPaneOffset(doc, wrapper, splitter);
   return { wrapper, splitter };
 }
 
@@ -113,6 +126,7 @@ function getSplitter(doc: Document): HTMLElement | null {
 }
 
 export function removeWrapper(doc: Document): void {
+  clearContextPaneOffset(doc);
   getWrapper(doc)?.remove();
   getSplitter(doc)?.remove();
   clearWidthObserver(doc);

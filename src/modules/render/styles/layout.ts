@@ -1,4 +1,4 @@
-import { PANEL_WIDTH, SIDEBAR_ID } from "./tokens";
+import { MAX_PANEL_WIDTH, PANEL_WIDTH, SIDEBAR_ID } from "./tokens";
 
 /** Auto-split section 1/7 of the sidebar stylesheet. */
 export const layoutStyles = `    #${SIDEBAR_ID} {
@@ -6,7 +6,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       flex-shrink: 0;
       width: ${PANEL_WIDTH};
       min-width: 160px;
-      max-width: 800px;
+      max-width: ${MAX_PANEL_WIDTH};
       height: 100%;
       background: var(--material-sidepane, #f5f5f5);
       border-right: 1px solid #DBDBDB;
@@ -255,7 +255,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       cursor: pointer;
       gap: 6px;
       position: relative;
-      transition: padding 0.2s ease-out, gap 0.2s ease-out;
+      transition: padding 0.2s ease-out, gap 0.2s ease-out, background 0.2s ease;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-category-header > * {

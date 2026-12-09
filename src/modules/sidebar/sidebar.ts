@@ -11,8 +11,11 @@ import { isSyncIconVisible } from "../sync/syncPreferences";
 import { setReaderResizeCursor } from "./readerResizeCursor";
 import {
   attachWidthFadeTracker,
+  animatePinToggle,
+  applyFloatingWrapperPresentation,
   cancelFloatingWrapperAnimation,
   cancelPinAnimation,
+  getCollapsedStripWidth,
   isAutoExpandEmbeddedEnabled,
   isAutoExpandEnabled,
   isPinned,
@@ -20,6 +23,7 @@ import {
   setExpandAnimating,
   startEdgeGraceTimer,
   startHoverExpandTimer,
+  startDisplayRefreshTimer,
   stopDisplayRefreshTimer,
 } from "./animation";
 import {
@@ -29,6 +33,7 @@ import {
   MIN_WIDTH,
   removeWrapper,
   RESIZE_HANDLE_CLASS,
+  setResizeHandleVisible,
 } from "./elements";
 import {
   isMouseOverVt,
@@ -50,10 +55,15 @@ import {
   isWaitingMouseMoveAfterInput,
   releaseDeferredContextMenuOnSidebarEnter,
   setContextMenuOpen,
+  setFloatingExpanded,
   setSearchFocused,
   setWaitMouseMoveAfterInput,
 } from "./state";
-import { saveWidth } from "./width";
+import {
+  resolveCollapsedPinGesture,
+  resolveResizeGesture,
+} from "./resizeGesture";
+import { applyPinnedWidth, getPinnedMaxWidth, saveWidth } from "./width";
 
 // Re-export the per-document state helpers other modules import from this
 // module (categoryManager, dialogs, drag, hover cards, …). Keeps this module's
@@ -106,6 +116,15 @@ export type { ExpandMode } from "./renderMode";
 
 const PIN_BTN_CLASS = "vertical-tabs-pin-btn";
 const PIN_ICON_CLASS = "vertical-tabs-pin-icon";
+const DRAG_TOGGLE_ANIMATION_MS = 120;
+
+interface ResizeGestureSession {
+  mode: "pinned" | "auto";
+  phase: "open" | "closed";
+  lastOpenWidth: number;
+  desiredWidth: number;
+  startedCollapsed?: boolean;
+}
 
 function getIconColor(doc: Document): string {
   return isDarkMode(doc) ? "#A2A2A2" : "#6C6C6C";
@@ -320,6 +339,7 @@ export function createSidebar(doc: Document): HTMLElement {
 
   // Mouse enter to expand, mouse leave to collapse (only when floating / unpinned)
   sidebar.addEventListener("mouseenter", (e: MouseEvent) => {
+    if (getDocState(doc).resizing) return;
     clearLeaveTimer(doc);
     clearEdgeGraceTimer(doc);
     // A menu click keeps the expanded panel open until the pointer returns.
@@ -340,6 +360,10 @@ export function createSidebar(doc: Document): HTMLElement {
   // entering the strip on one of them then sliding onto the tab icons starts
   // the countdown, and sliding back cancels it.
   sidebar.addEventListener("mousemove", (e: MouseEvent) => {
+    if (getDocState(doc).resizing) {
+      clearHoverTimer(doc);
+      return;
+    }
     if (isPinned() || isFloatingExpanded(doc)) return;
     if (!isAutoExpandEnabled()) return;
     if (isPointOverNoExpandZone(doc, e.clientX, e.clientY)) {
@@ -407,10 +431,65 @@ export function createSidebar(doc: Document): HTMLElement {
   ) as HTMLElement;
   resizeHandle.className = RESIZE_HANDLE_CLASS;
   sidebar.appendChild(resizeHandle);
+  function isResizeBlockedByMenu(): boolean {
+    return [
+      "vertical-tabs-item-menu",
+      "vertical-tabs-context-menu",
+      "vertical-tabs-more-menu",
+      "vertical-tabs-sync-menu",
+      "vt-reader-cat-menu",
+    ].some((id) => !!doc.getElementById(id));
+  }
+
+  function isPointerOnMenu(target: EventTarget | null): boolean {
+    const element = target as Element | null;
+    return !!element?.closest?.(
+      "[role='menu'], menupopup, popup, .vertical-tabs-more-menu, .vertical-tabs-context-menu, #vertical-tabs-item-menu, #vt-reader-cat-menu",
+    );
+  }
+
+  function isResizeEdgePoint(x: number, y: number): boolean {
+    if (isResizeBlockedByMenu()) return false;
+    const rect = sidebar.getBoundingClientRect();
+    if (
+      rect.width <= 0 ||
+      x < rect.right - 3 ||
+      x > rect.right + 6 ||
+      y < rect.top ||
+      y > rect.bottom
+    )
+      return false;
+    if (isPinned() || isFloatingExpanded(doc)) return true;
+    if (!isAutoExpandEnabled()) return true;
+    const rows = sidebar.querySelectorAll(
+      ".vertical-tabs-header, .vertical-tabs-home-btn",
+    ) as NodeListOf<HTMLElement>;
+    for (let index = 0; index < rows.length; index++) {
+      const bounds = rows[index].getBoundingClientRect();
+      if (bounds.height > 0 && y >= bounds.top && y <= bounds.bottom)
+        return true;
+    }
+    return false;
+  }
+  resizeHandle.addEventListener("mouseenter", () => {
+    const wasOverHandle = sidebar.classList.contains(
+      "vertical-tabs-sidebar-resize-handle-hover",
+    );
+    sidebar.classList.add("vertical-tabs-sidebar-resize-handle-hover");
+    // Reuse the resize-start cleanup to dismiss any already visible card and
+    // row highlight as soon as the pointer enters the resize affordance.
+    if (!wasOverHandle) dispatchVtEvent(doc, "vertical-tabs:resize-start");
+  });
+  resizeHandle.addEventListener("mouseleave", () => {
+    if (!getDocState(doc).resizing) {
+      sidebar.classList.remove("vertical-tabs-sidebar-resize-handle-hover");
+    }
+  });
 
   // Drag-to-resize logic
   let startX = 0;
   let startWidth = 0;
+  let resizeGesture: ResizeGestureSession | null = null;
   let previousDocumentCursor = "";
   let resizeOverlay: HTMLElement | null = null;
   let mouseCaptured = false;
@@ -441,6 +520,104 @@ export function createSidebar(doc: Document): HTMLElement {
   doc.addEventListener("click", resizeClickGuardHandler, true);
   getDocState(doc).docResizeClickGuardHandler = resizeClickGuardHandler;
 
+  function applyResizeWidth(width: number): void {
+    sidebar.style.setProperty("--vt-expanded-width", `${width}px`);
+    if (isPinned()) {
+      const target = findOrCreateWrapper(doc);
+      if (target) {
+        applyPinnedWidth(target.wrapper, width);
+        target.wrapper.style.maxWidth = `${getPinnedMaxWidth(doc, target.wrapper)}px`;
+      }
+    } else if (
+      isFloatingExpanded(doc) &&
+      isAutoExpandEnabled() &&
+      isAutoExpandEmbeddedEnabled()
+    ) {
+      const target = findOrCreateWrapper(doc);
+      if (target) {
+        target.wrapper.style.width = `${width}px`;
+        target.wrapper.style.minWidth = `${width}px`;
+        target.wrapper.style.maxWidth = `${width}px`;
+      }
+    }
+  }
+
+  function finishAutoExpandedResize(width: number): void {
+    const panel = getSidebar(doc);
+    if (!panel) return;
+    saveWidth(width);
+    panel.style.width = "";
+    panel.style.setProperty("--vt-expanded-width", `${width}px`);
+    panel.style.setProperty("--vt-content-opacity", "1");
+    panel.classList.remove("vertical-tabs-sidebar-minimal");
+    panel.classList.add("vertical-tabs-sidebar-floating");
+    panel.classList.add("vertical-tabs-sidebar-expanded");
+    panel.classList.toggle(
+      "vertical-tabs-sidebar-embedded-expanded",
+      isAutoExpandEmbeddedEnabled(),
+    );
+    setFloatingExpanded(doc, true);
+    setResizeHandleVisible(doc, true);
+    if (getDocState(doc).resizing) {
+      panel.classList.add("vertical-tabs-sidebar-resizing");
+    }
+    applyFloatingWrapperPresentation(doc);
+    startDisplayRefreshTimer();
+    setExpandAnimating(doc, false);
+    dispatchVtEvent(doc, "vertical-tabs:expand-animation-complete", {});
+    dispatchVtEvent(doc, "vertical-tabs:visibility-changed", { visible: true });
+  }
+
+  function beginDragCollapse(gesture: ResizeGestureSession): void {
+    saveWidth(gesture.lastOpenWidth);
+    applyResizeWidth(MIN_WIDTH);
+    if (gesture.mode === "pinned") {
+      togglePinned(doc, { durationMs: DRAG_TOGGLE_ANIMATION_MS });
+      return;
+    }
+
+    animatePinToggle(
+      doc,
+      false,
+      (finishedDoc) => {
+        renderSidebarMode(finishedDoc);
+        dispatchVtEvent(finishedDoc, "vertical-tabs:visibility-changed", {
+          visible: false,
+        });
+      },
+      {
+        durationMs: DRAG_TOGGLE_ANIMATION_MS,
+        targetWidth: getCollapsedStripWidth,
+      },
+    );
+  }
+
+  function beginDragExpand(gesture: ResizeGestureSession): void {
+    saveWidth(gesture.desiredWidth);
+    if (gesture.mode === "pinned") {
+      togglePinned(doc, {
+        durationMs: DRAG_TOGGLE_ANIMATION_MS,
+        targetWidth: () => gesture.desiredWidth,
+        beforeFinish: () => saveWidth(gesture.desiredWidth),
+      });
+      return;
+    }
+
+    animatePinToggle(
+      doc,
+      true,
+      () => finishAutoExpandedResize(gesture.desiredWidth),
+      {
+        durationMs: DRAG_TOGGLE_ANIMATION_MS,
+        targetWidth: () => gesture.desiredWidth,
+        wrapperTargetWidth: () =>
+          isAutoExpandEmbeddedEnabled()
+            ? gesture.desiredWidth
+            : getCollapsedStripWidth(),
+      },
+    );
+  }
+
   function onMouseMove(e: MouseEvent): void {
     // Reader documents are sandboxed, so the main-window cursor rule cannot
     // override PDF text-layer cursors. Re-scan in case a reader loaded mid-drag.
@@ -451,7 +628,67 @@ export function createSidebar(doc: Document): HTMLElement {
     clearLeaveTimer(doc);
     const delta = e.clientX - startX;
     const newWidth = startWidth + delta;
-    const clamped = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, newWidth));
+    if (resizeGesture) {
+      const gesture = resizeGesture;
+      const target =
+        gesture.mode === "pinned" || isPinned()
+          ? findOrCreateWrapper(doc)
+          : null;
+      const maxWidth = target
+        ? getPinnedMaxWidth(doc, target.wrapper)
+        : MAX_WIDTH;
+      const action = gesture.startedCollapsed
+        ? resolveCollapsedPinGesture(
+            e.clientX - startX,
+            MIN_WIDTH,
+            maxWidth,
+            getCollapsedStripWidth(),
+          )
+        : resolveResizeGesture(
+            gesture.phase,
+            newWidth,
+            MIN_WIDTH,
+            maxWidth,
+            getCollapsedStripWidth(),
+          );
+      gesture.phase = action.phase;
+      gesture.desiredWidth = action.width;
+
+      if (action.type === "collapse") {
+        beginDragCollapse(gesture);
+        return;
+      }
+      if (action.type === "expand") {
+        if (gesture.startedCollapsed) {
+          startWidth = action.width;
+          startX = e.clientX;
+        }
+        gesture.startedCollapsed = false;
+        gesture.lastOpenWidth = action.width;
+        beginDragExpand(gesture);
+        return;
+      }
+      if (action.type === "resize") {
+        gesture.lastOpenWidth = action.width;
+        if (getDocState(doc).pinAnimRaf === null) {
+          sidebar.classList.add("vertical-tabs-sidebar-resizing");
+          applyResizeWidth(action.width);
+        }
+        return;
+      }
+      if (action.phase === "open" && getDocState(doc).pinAnimRaf === null) {
+        sidebar.classList.add("vertical-tabs-sidebar-resizing");
+        applyResizeWidth(MIN_WIDTH);
+      }
+      return;
+    }
+
+    const target = isPinned() ? findOrCreateWrapper(doc) : null;
+    const maxWidth = target
+      ? getPinnedMaxWidth(doc, target.wrapper)
+      : MAX_WIDTH;
+    const clamped = Math.max(MIN_WIDTH, Math.min(maxWidth, newWidth));
+    if (target) applyPinnedWidth(target.wrapper, clamped);
     sidebar.style.setProperty("--vt-expanded-width", `${clamped}px`);
     if (
       !isPinned() &&
@@ -470,13 +707,26 @@ export function createSidebar(doc: Document): HTMLElement {
 
   function onMouseUp(e: MouseEvent): void {
     resizeHandle.classList.remove("active");
-    sidebar.classList.remove("vertical-tabs-sidebar-resizing");
+    const gesture = resizeGesture;
+    if (getDocState(doc).pinAnimRaf === null) {
+      sidebar.classList.remove("vertical-tabs-sidebar-resizing");
+    }
     resizeOverlay?.remove();
     resizeOverlay = null;
     doc.removeEventListener("mousemove", onMouseMove);
     doc.removeEventListener("mouseup", onMouseUp);
     releaseResizeMouseCapture();
     getDocState(doc).resizing = false;
+    const handleRect = resizeHandle.getBoundingClientRect();
+    if (
+      e.clientX < handleRect.left ||
+      e.clientX > handleRect.right ||
+      e.clientY < handleRect.top ||
+      e.clientY > handleRect.bottom
+    ) {
+      sidebar.classList.remove("vertical-tabs-sidebar-resize-handle-hover");
+    }
+    resizeGesture = null;
     getDocState(doc).suppressResizeClick = true;
     setReaderResizeCursor(false);
     dispatchVtEvent(doc, "vertical-tabs:resize-end");
@@ -490,22 +740,55 @@ export function createSidebar(doc: Document): HTMLElement {
     setTimeout(() => {
       getDocState(doc).suppressResizeClick = false;
     }, 0);
-    const finalWidth = sidebar.offsetWidth;
-    saveWidth(finalWidth);
-    sidebar.style.setProperty("--vt-content-opacity", "1");
+    if (!gesture || gesture.phase === "open") {
+      saveWidth(gesture?.desiredWidth ?? sidebar.offsetWidth);
+      sidebar.style.setProperty("--vt-content-opacity", "1");
+    }
     // Resume the normal hover policy only after the pointer is released. If
     // it was released outside the panel, schedule the usual delayed collapse;
     // releasing inside leaves the expanded panel open.
-    if (!isPinned() && !isMouseOverVt(doc, e.clientX, e.clientY)) {
+    if (
+      (!gesture || gesture.phase === "open") &&
+      !isPinned() &&
+      !isMouseOverVt(doc, e.clientX, e.clientY)
+    ) {
       scheduleCollapse(doc);
+    }
+    if (
+      gesture?.phase === "closed" &&
+      !isPinned() &&
+      isAutoExpandEnabled() &&
+      isMouseOverVt(doc, e.clientX, e.clientY) &&
+      !isPointOverNoExpandZone(doc, e.clientX, e.clientY)
+    ) {
+      startHoverExpandTimer(doc);
     }
   }
 
-  resizeHandle.addEventListener("mousedown", (e: MouseEvent) => {
+  const onResizeMouseDown = (e: MouseEvent): void => {
+    if (e.button !== 0 || !isResizeEdgePoint(e.clientX, e.clientY)) return;
     e.preventDefault();
-    startX = e.clientX;
+    e.stopPropagation();
+    startX = Math.min(e.clientX, sidebar.getBoundingClientRect().right);
     startWidth = sidebar.offsetWidth;
+    const pinned = isPinned();
+    resizeGesture =
+      pinned || (isAutoExpandEnabled() && isFloatingExpanded(doc))
+        ? {
+            mode: pinned ? "pinned" : "auto",
+            phase: "open",
+            lastOpenWidth: startWidth,
+            desiredWidth: startWidth,
+          }
+        : {
+            mode: "pinned",
+            phase: "closed",
+            lastOpenWidth: MIN_WIDTH,
+            desiredWidth: startWidth,
+            startedCollapsed: true,
+          };
     getDocState(doc).resizing = true;
+    clearHoverTimer(doc);
     setReaderResizeCursor(true);
     clearLeaveTimer(doc);
     // Gecko's mouse capture keeps this resize handle as the active pointer
@@ -540,7 +823,53 @@ export function createSidebar(doc: Document): HTMLElement {
     sidebar.appendChild(resizeOverlay);
     doc.addEventListener("mousemove", onMouseMove);
     doc.addEventListener("mouseup", onMouseUp);
-  });
+  };
+  resizeHandle.addEventListener("mousedown", onResizeMouseDown);
+
+  // The sidebar clips overflow for its animated contents, so the wider
+  // in-panel handle cannot extend past the splitter. Catch a small strip on
+  // the splitter's right side at document capture phase and route it into the
+  // same resize gesture.
+  const resizeHitAreaHandler = (event: MouseEvent): void => {
+    if (event.button !== 0 || getDocState(doc).resizing) return;
+    if (isPointerOnMenu(event.target)) return;
+    if (!isResizeEdgePoint(event.clientX, event.clientY)) return;
+    onResizeMouseDown(event);
+  };
+  doc.addEventListener("mousedown", resizeHitAreaHandler, true);
+  (sidebar as any).__vtResizeHitAreaHandler = resizeHitAreaHandler;
+  const resizeHitAreaMoveHandler = (event: MouseEvent): void => {
+    if (getDocState(doc).resizing) return;
+    const overEdge =
+      !isPointerOnMenu(event.target) &&
+      isResizeEdgePoint(event.clientX, event.clientY);
+    const wasOverEdge = sidebar.classList.contains(
+      "vertical-tabs-sidebar-resize-handle-hover",
+    );
+    sidebar.classList.toggle(
+      "vertical-tabs-sidebar-resize-handle-hover",
+      overEdge,
+    );
+    if (!overEdge && isResizeBlockedByMenu()) {
+      sidebar.classList.remove("vertical-tabs-sidebar-resize-handle-hover");
+    }
+    doc.documentElement?.classList.toggle(
+      "vertical-tabs-resizing-cursor",
+      overEdge,
+    );
+    if (overEdge) {
+      clearLeaveTimer(doc);
+      clearEdgeGraceTimer(doc);
+      if (!wasOverEdge) dispatchVtEvent(doc, "vertical-tabs:resize-start");
+    } else if (
+      wasOverEdge &&
+      !isMouseOverVt(doc, event.clientX, event.clientY)
+    ) {
+      scheduleCollapse(doc);
+    }
+  };
+  doc.addEventListener("mousemove", resizeHitAreaMoveHandler, true);
+  (sidebar as any).__vtResizeHitAreaMoveHandler = resizeHitAreaMoveHandler;
 
   // Insert into the wrapper vbox inside #browser (before #tabs-deck)
   const target = findOrCreateWrapper(doc);
@@ -605,6 +934,20 @@ export function setSidebarVisibility(
 }
 
 export function destroySidebar(doc: Document): void {
+  const sidebar = getSidebar(doc);
+  if (sidebar) {
+    doc.removeEventListener(
+      "mousedown",
+      (sidebar as any).__vtResizeHitAreaHandler,
+      true,
+    );
+    doc.removeEventListener(
+      "mousemove",
+      (sidebar as any).__vtResizeHitAreaMoveHandler,
+      true,
+    );
+  }
+  doc.documentElement?.classList.remove("vertical-tabs-resizing-cursor");
   clearHoverTimer(doc);
   clearLeaveTimer(doc);
   clearInputPositionListener(doc);
@@ -645,7 +988,6 @@ export function destroySidebar(doc: Document): void {
   state.dialogOpen = false;
   state.resizing = false;
   state.suppressResizeClick = false;
-  const sidebar = getSidebar(doc);
   if (sidebar) {
     if ((sidebar as any).__vtFadeCleanup) {
       (sidebar as any).__vtFadeCleanup();

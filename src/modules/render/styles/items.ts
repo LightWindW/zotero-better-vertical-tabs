@@ -191,6 +191,11 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
       opacity: 1;
     }
 
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item-close,
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item:hover .vertical-tabs-item-close {
+      opacity: 0;
+    }
+
     #${SIDEBAR_ID} .vertical-tabs-item:hover .vertical-tabs-item-close::before {
       opacity: 1;
     }

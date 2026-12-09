@@ -215,6 +215,22 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
       background: var(--material-hover, rgba(0, 0, 0, 0.04));
     }
 
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item:hover,
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item.vt-sidebar-row-hover {
+      background: transparent;
+      box-shadow: none;
+    }
+
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item.active:hover,
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-item.active.vt-sidebar-row-hover {
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-resize-handle-hover .vertical-tabs-category-header:hover {
+      background: transparent;
+    }
+
     #${SIDEBAR_ID}.vt-sidebar-row-band-hover,
     #${SIDEBAR_ID}.vt-sidebar-row-band-hover * {
       cursor: pointer;

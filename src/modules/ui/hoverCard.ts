@@ -432,7 +432,12 @@ function clearSidebarHoverRow(doc: Document, dispatchEnd: boolean): void {
 
 function handleSidebarItemMouseMove(event: MouseEvent): void {
   const doc = event.currentTarget as Document;
-  if (isSidebarResizing(doc)) {
+  if (
+    isSidebarResizing(doc) ||
+    doc
+      .getElementById(SIDEBAR_ID)
+      ?.classList.contains("vertical-tabs-sidebar-resize-handle-hover")
+  ) {
     clearSidebarHoverRow(doc, true);
     return;
   }
@@ -680,7 +685,13 @@ function handleItemHover(event: Event): void {
   const target = event.target as HTMLElement;
   const doc = target.ownerDocument;
   if (!doc) return;
-  if (isSidebarResizing(doc)) return;
+  if (
+    isSidebarResizing(doc) ||
+    doc
+      .getElementById(SIDEBAR_ID)
+      ?.classList.contains("vertical-tabs-sidebar-resize-handle-hover")
+  )
+    return;
 
   const row = target.closest(
     ".vertical-tabs-item[data-item-id]",
@@ -973,7 +984,7 @@ export function initHoverCard(doc: Document): void {
       clearTimeout(_showTimeout);
       _showTimeout = null;
     }
-    hideCardNow(doc, "item");
+    hideCard(doc, null, 0);
   };
   doc.addEventListener("vertical-tabs:resize-start", resizeStartHandler);
   (doc as any).__vtResizeStartHandler = resizeStartHandler;

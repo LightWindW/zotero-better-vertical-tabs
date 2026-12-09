@@ -116,6 +116,12 @@ function handleCategoryHover(event: Event): void {
   const target = event.target as HTMLElement;
   const doc = target.ownerDocument;
   if (!doc) return;
+  if (
+    doc
+      .getElementById(SIDEBAR_ID)
+      ?.classList.contains("vertical-tabs-sidebar-resize-handle-hover")
+  )
+    return;
   if (!shouldShow(doc)) return;
   if (_categorySuppressed) {
     _categorySuppressed = false;
@@ -145,6 +151,15 @@ function handleDismiss(event: Event): void {
   hideCardNow(doc, null);
 }
 
+function handleResizeStart(event: Event): void {
+  const node = event.target as Node | null;
+  const doc = node?.ownerDocument ?? (event.target as Document | null);
+  if (!doc || typeof doc.getElementById !== "function") return;
+  clearShowTimeout();
+  _categorySuppressed = true;
+  hideCard(doc, null, 0);
+}
+
 /**
  * Re-render rebuilds the headers: if the hovered header is gone, hide the
  * card — nothing remains to hover-leave and it would stick open otherwise.
@@ -167,6 +182,7 @@ export function initCategoryHoverCard(doc: Document): void {
     handleCategoryHoverEnd,
   );
   doc.addEventListener("vertical-tabs:category-context", handleDismiss);
+  doc.addEventListener("vertical-tabs:resize-start", handleResizeStart);
   doc.addEventListener(
     "vertical-tabs:category-toggle-collapsed",
     handleDismiss,
@@ -182,6 +198,7 @@ export function destroyCategoryHoverCard(doc: Document): void {
     handleCategoryHoverEnd,
   );
   doc.removeEventListener("vertical-tabs:category-context", handleDismiss);
+  doc.removeEventListener("vertical-tabs:resize-start", handleResizeStart);
   doc.removeEventListener(
     "vertical-tabs:category-toggle-collapsed",
     handleDismiss,

@@ -261,6 +261,9 @@ export function initSyncPreferencesUI(win: Window): void {
   const options = doc.getElementById(
     `${config.addonRef}-sync-options`,
   ) as HTMLElement | null;
+  const syncHint = doc.getElementById(
+    `${config.addonRef}-sync-hint`,
+  ) as HTMLElement | null;
   const pathLabel = doc.getElementById(
     `${config.addonRef}-sync-path-label`,
   ) as HTMLElement | null;
@@ -272,6 +275,13 @@ export function initSyncPreferencesUI(win: Window): void {
     const isEnabled = getPref("verticalTabs.syncEnabled") ?? false;
     if (enabled) enabled.checked = isEnabled;
     if (options) options.hidden = !isEnabled;
+    if (syncHint) {
+      syncHint.textContent = getString(
+        isEnabled
+          ? "pref-vertical-tabs-sync-enabled-hint"
+          : "pref-vertical-tabs-sync-disabled-hint",
+      );
+    }
   };
   if (enabled) {
     updateVisibility();
@@ -279,6 +289,13 @@ export function initSyncPreferencesUI(win: Window): void {
       const isEnabled = enabled.checked;
       setPref("verticalTabs.syncEnabled", isEnabled);
       if (options) options.hidden = !isEnabled;
+      if (syncHint) {
+        syncHint.textContent = getString(
+          isEnabled
+            ? "pref-vertical-tabs-sync-enabled-hint"
+            : "pref-vertical-tabs-sync-disabled-hint",
+        );
+      }
     });
   }
 

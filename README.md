@@ -101,7 +101,27 @@ Click **"Custom Subtitle"** in Preferences to customize the subtitle displayed b
 
 The current default subtitle is **"Last read time" + "First author (surname)" + "Journal abbreviation"**.
 
-## 7️⃣ Preferences
+## 7️⃣ Cross-Device Tab Sync (Beta)
+
+Keep your reading workspace consistent across devices by syncing a configuration folder through a third-party cloud drive. Sync includes open tabs, categories and their order, saved categories, and hover-card preview images.
+
+**Setup:**
+
+1. Make sure every device uses the same Zotero library database so item IDs match. Signing in to the same Zotero account alone does not guarantee this.
+2. On each device, open the plugin preferences → **Cross-Device Sync** and enable **Enable cross-device tab sync**. This beta feature is off by default.
+3. Click **Configuration folder location** and choose a folder managed by your cloud drive. Make sure every device syncs the same `BetterVerticalTabsSync` folder. By default, it is created under your system Documents folder. When you change its location, the plugin moves the existing folder and its contents to the selected location.
+4. Choose whether to sync uncategorized tabs and saved categories. Both options are enabled by default.
+
+**How syncing works:**
+
+- Local tab or category changes are uploaded after **30 seconds** without further changes. Pending changes are also uploaded when Zotero shuts down normally.
+- The plugin checks for updates at startup and when the Zotero window regains focus. It also uses file-change notifications and a low-frequency check to detect changes from other devices.
+- Click the **cloud icon** at the top of the sidebar to manually **Upload sync** or **Download sync**, and to view the sync file's last update time.
+- Changes are merged record by record. Changes to different tabs are kept where possible; when the same record changes on multiple devices, the newer change wins. Multiple open tabs for the same Zotero item are treated as one synced tab.
+
+The sync folder contains `BVT-vertical-tabs-sync.json` and the `Tab preview figs` image folder. Sync the entire folder. File transfer between devices is handled by your cloud-drive client, so sync speed depends on that service.
+
+## 8️⃣ Preferences
 
 The plugin provides the following preferences (`Edit` → `Preferences` → `Better Vertical Tabs`):
 

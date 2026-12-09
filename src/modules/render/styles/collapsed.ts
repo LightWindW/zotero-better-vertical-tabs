@@ -7,6 +7,13 @@ export const collapsedStyles = `    #${SIDEBAR_ID}.vertical-tabs-sidebar-floatin
       gap: 0;
     }
 
+    /* Collapsed-edge hit testing is mode/row dependent and handled by the
+       document listener, including the minimal strip's hidden handle. */
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-resize-handle {
+      pointer-events: none;
+      cursor: inherit;
+    }
+
     #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-item,
     #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-home-btn {
       margin-left: 0;
@@ -26,10 +33,6 @@ export const collapsedStyles = `    #${SIDEBAR_ID}.vertical-tabs-sidebar-floatin
     #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-home-btn-icon {
       margin-left: 9px;
       margin-right: 9px;
-    }
-
-    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-resize-handle {
-      display: none;
     }
 
     #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-empty {
@@ -128,16 +131,32 @@ export const collapsedStyles = `    #${SIDEBAR_ID}.vertical-tabs-sidebar-floatin
       position: absolute;
       top: 0;
       right: 0;
-      width: 4px;
+      width: 3px;
       height: 100%;
       cursor: col-resize;
       background: transparent;
       z-index: 10;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-resize-handle::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 1px;
+      height: 100%;
+      background: transparent;
+      pointer-events: none;
       transition: background 0.15s ease;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-resize-handle:hover,
     #${SIDEBAR_ID} .vertical-tabs-resize-handle.active {
+      background: transparent;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-resize-handle:hover::after,
+    #${SIDEBAR_ID} .vertical-tabs-resize-handle.active::after {
       background: rgba(128, 128, 128, 0.5);
     }
 
