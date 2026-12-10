@@ -5,39 +5,39 @@
       "entries": [
         {
           "type": "paragraph",
-          "zh": "新增**多设备标签同步**功能，在插件首选项->标签同步中打开同步功能。",
-          "en": "Added **cross-device tab synchronization**. Enable it under Preferences → Cross-device sync.",
-          "es": "Añadida la **sincronización de pestañas entre dispositivos**. Actívala en Preferencias → Sincronización entre dispositivos."
+          "zh": "1. 新增**多设备标签同步**功能，可在插件首选项 → 跨设备同步中开启。开启后，多个设备间的标签、分类与已保存的分类均可保持同步。",
+          "en": "1. Added **cross-device tab synchronization**. Enable it under Preferences → Cross-device sync. Once enabled, tabs, categories, and saved categories stay in sync across devices.",
+          "es": "1. Añadida la **sincronización de pestañas entre dispositivos**. Actívala en Preferencias → Sincronización entre dispositivos. Una vez activada, las pestañas, categorías y categorías guardadas se mantienen sincronizadas entre dispositivos."
+        },
+        {
+          "type": "bullet",
+          "zh": "使用前提：确保 Zotero「设置 → 高级」中各设备使用同一数据库并完成同步，以保证条目 ID 一致；同时需在首选项下方的按钮中设置配置文件位置，将其放入同步文件夹，借助第三方同步工具同步该文件即可。",
+          "en": "Prerequisite: make sure Zotero's Settings → Advanced uses the same database on every device and is synchronized, so item IDs match. Also set the configuration file location with the button in the preferences below, put that file in a synced folder, and let a third-party sync tool sync it.",
+          "es": "Requisito previo: asegúrate de que Ajustes → Avanzado de Zotero use la misma base de datos en todos los dispositivos y esté sincronizada, para que coincidan los ID de los elementos. Además, define la ubicación del archivo de configuración con el botón de las preferencias de abajo, coloca ese archivo en una carpeta sincronizada y deja que una herramienta de sincronización de terceros lo sincronice."
+        },
+        {
+          "type": "bullet",
+          "zh": "插件会自动同步标签状态并实时更新配置文件；也可以在侧边栏搜索框右侧的云图标中手动上传或下载配置文件。",
+          "en": "The plugin synchronizes tab states automatically and updates the configuration file in real time; you can also upload or download the configuration file manually from the cloud icon to the right of the sidebar search box.",
+          "es": "El complemento sincroniza el estado de las pestañas automáticamente y actualiza el archivo de configuración en tiempo real; también puedes subir o descargar el archivo de configuración manualmente desde el icono de nube situado a la derecha del cuadro de búsqueda de la barra lateral."
+        },
+        {
+          "type": "bullet",
+          "zh": "典型场景：在设备 A 上读完文献后，在设备 B 上继续阅读，同时保持一致的侧边栏布局。",
+          "en": "Typical use case: after reading a paper on device A, continue reading it on device B while keeping the same sidebar layout.",
+          "es": "Caso de uso típico: después de leer un artículo en el dispositivo A, continúa leyéndolo en el dispositivo B manteniendo la misma disposición de la barra lateral."
+        },
+        {
+          "type": "bullet",
+          "zh": "注意：该功能目前处于 Beta 测试阶段，如遇问题欢迎反馈；不需要该功能时，可隐藏搜索框右侧的云图标。该功能默认关闭。",
+          "en": "Note: this feature is in beta — feedback is welcome if you run into problems. If you do not need it, you can hide the cloud icon to the right of the search box. The feature is off by default.",
+          "es": "Nota: esta función está en fase beta; si tienes problemas, tus comentarios son bienvenidos. Si no la necesitas, puedes ocultar el icono de nube a la derecha del cuadro de búsqueda. La función está desactivada de forma predeterminada."
         },
         {
           "type": "paragraph",
-          "zh": "该功能支持在多个设备中同步标签、分类、已保存的分类。",
-          "en": "This feature synchronizes tabs, categories, and saved categories across devices.",
-          "es": "Esta función sincroniza pestañas, categorías y categorías guardadas entre dispositivos."
-        },
-        {
-          "type": "bullet",
-          "zh": "使用方式：保证zotero设置“高级”中数据库在多个设备中是同一个数据库并进行同步，这样才能识别统一的条目id。同时需要同步插件的“配置文件”在该首选项下方的按钮处设置配置文件位置，将其放置在同步文件夹中，使用第三方同步工具进行同步即可。",
-          "en": "Setup: make sure the database in Zotero's Advanced settings is the same across all devices and is synchronized, so item IDs match. You also need to synchronize the plugin's configuration folder: set its location with the button in these preferences, place it in a synced folder, and let your third-party sync service sync it.",
-          "es": "Configuración: asegúrate de que la base de datos de los ajustes avanzados de Zotero sea la misma en todos los dispositivos y esté sincronizada, para que coincidan los ID de los elementos. También debes sincronizar la carpeta de configuración del complemento: define su ubicación con el botón de estas preferencias, colócala en una carpeta sincronizada y deja que tu servicio de sincronización de terceros la sincronice."
-        },
-        {
-          "type": "bullet",
-          "zh": "插件会自动同步标签状态并实时更新配置文件，用户也可以在侧边栏搜索框右侧云图标里手动上传、下载配置文件。",
-          "en": "The plugin automatically synchronizes tab states and updates the configuration file. You can also manually upload or download it from the cloud icon to the right of the sidebar search box.",
-          "es": "El complemento sincroniza automáticamente el estado de las pestañas y actualiza el archivo de configuración. También puedes cargarlo o descargarlo manualmente desde el icono de nube situado a la derecha del cuadro de búsqueda de la barra lateral."
-        },
-        {
-          "type": "bullet",
-          "zh": "可能的使用场景：在设备A中看完文献，在设备B中想继续看文献，但仍想要保持一致的侧边栏体验，即可使用该功能。",
-          "en": "Example: after reading a paper on device A, continue reading it on device B while keeping the sidebar experience consistent.",
-          "es": "Ejemplo: después de leer un artículo en el dispositivo A, continúa leyéndolo en el dispositivo B y conserva la misma experiencia en la barra lateral."
-        },
-        {
-          "type": "bullet",
-          "zh": "注意：在此版本中该功能属于beta测试版，使用后如果有问题请反馈。如果不需要使用该功能也可以关闭搜索框右边的云图标，该功能默认关闭。",
-          "en": "Note: this feature is in beta in this release. Please report any problems. If you do not need it, you can hide the cloud icon beside the search box; synchronization is disabled by default.",
-          "es": "Nota: esta función está en fase beta en esta versión. Informa de cualquier problema. Si no la necesitas, puedes ocultar el icono de nube junto al cuadro de búsqueda; la sincronización está desactivada de forma predeterminada."
+          "zh": "2. 优化垂直侧边栏的拖拽体验：非自动展开模式下，折叠状态的侧边栏可以直接拖拽展开，松手后保持 pin 状态；也可以在 pin 状态下将侧边栏拖窄直至折叠。折叠/展开侧边栏无需再点击 pin 图标。",
+          "en": "2. Improved the drag experience of the vertical sidebar: in non-auto-expand mode, drag a collapsed sidebar to expand it and it stays pinned after you release; while pinned, you can also drag the sidebar narrower until it collapses. No more clicking the pin icon to collapse or expand the sidebar.",
+          "es": "2. Mejorada la experiencia de arrastre de la barra lateral vertical: en el modo sin expansión automática, arrastra una barra lateral contraída para expandirla y se mantiene fijada al soltar; mientras está fijada, también puedes arrastrarla para hacerla más estrecha hasta que se contraiga. Ya no necesitas pulsar el icono de pin para contraer o expandir la barra lateral."
         }
       ]
     },
