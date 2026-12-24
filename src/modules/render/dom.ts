@@ -6,7 +6,7 @@ export const XHTML_NS = "http://www.w3.org/1999/xhtml";
 
 /**
  * Create an XHTML element. The optional `className` keeps the third-argument
- * helper (sidebar/libraryHomeButton) source-compatible with the shared one.
+ * helper (sidebar/libraryTabsSection) source-compatible with the shared one.
  */
 export function createEl(
   doc: Document,

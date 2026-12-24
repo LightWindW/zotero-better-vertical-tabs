@@ -1,13 +1,12 @@
 /**
- * Hide/show the native Zotero tab strip and keep the VT "home" button in
- * sync with the native library tab.
+ * Hide/show the native Zotero tab strip.
  *
  * Hiding is done with an inline `display: none` on the `#zotero-title-bar`
  * hbox — the strip that contains `#tab-bar-container` plus the tabs-menu
  * toolbar — so everything below it moves up. React renders *into*
  * `#tab-bar-container` and never resets ancestor attributes, so the style
- * sticks — and the hidden DOM keeps updating, which lets libraryHomeButton
- * mirror the library tab's icon/title from it.
+ * sticks — and the hidden DOM keeps updating, which lets
+ * libraryTabsSection mirror every library tab's icon/title from it.
  *
  * The hidden state is persisted in the `verticalTabs.nativeTabBarHidden`
  * pref and restored on startup. The tab strip is force-restored when the
@@ -19,18 +18,15 @@ import { getPref, setPref } from "../../utils/prefs";
 import { SIDEBAR_ID } from "../render/styles";
 import { isPinned } from "./sidebar";
 import {
-  hasLibraryHomeButton,
-  hideLibraryHomeButton,
-  removeLibraryHomeButton,
-  showLibraryHomeButton,
-  syncLibraryHomeButton,
-} from "./libraryHomeButton";
+  destroyLibraryTabsSection,
+  ensureLibraryTabsBarObserver,
+  syncLibraryTabsSection,
+} from "./libraryTabsSection";
 
 /** The hbox strip that gets hidden (title bar: tabs + tabs-menu toolbar). */
 const TITLE_BAR_ID = "zotero-title-bar";
 /** Inner React render target we observe for library-tab changes. */
 const TAB_BAR_CONTAINER_ID = "tab-bar-container";
-const OBSERVER_KEY = "__vtNativeTabBarObserver";
 /**
  * One document-wide MutationObserver handling both late title-bar/sidebar
  * mounting and reader sandbox/iframe insertion (previously two observers on
@@ -536,8 +532,10 @@ export function applyNativeTabBarVisibility(doc: Document): void {
   const hide = isNativeTabBarHidden() && isVtGloballyEnabled();
   syncMacOSTopSpacerSafely(doc, hide);
   setNativeTabBarHidden(doc, hide);
-  if (hide) showLibraryHomeButton(doc, false);
-  else hideLibraryHomeButton(doc, false);
+  // The upper library-tabs section is always visible (regardless of native
+  // tab bar visibility); keep its mirror in sync as React mounts/updates.
+  ensureLibraryTabsBarObserver(doc);
+  syncLibraryTabsSection(doc);
   if (!titleBar) return;
   cancelTitleBarAnimation(titleBar);
   clearTitleBarInlineStyles(titleBar);
@@ -596,85 +594,24 @@ export function restoreNativeTabBar(doc: Document): void {
   clearTitleBarInlineStyles(titleBar);
 }
 
-function destroyNativeTabBarObserver(doc: Document): void {
-  const observer = (doc as any)[OBSERVER_KEY] as MutationObserver | undefined;
-  if (observer) {
-    observer.disconnect();
-    delete (doc as any)[OBSERVER_KEY];
-  }
-}
-
-/**
- * Watch the native tab bar and mirror the library tab into the home button
- * whenever React re-renders it (title/icon/selection changes).
- *
- * The observer is only connected while the home button EXISTS: the native
- * tab bar is a React component that re-renders on every tab switch, so a
- * permanently-connected subtree+attributes observer fires (and queries the
- * DOM) on each switch for nothing. Call syncNativeTabBarObserver after
- * showing/hiding the button to re-evaluate.
- */
-export function initNativeTabBarObserver(doc: Document): void {
-  destroyNativeTabBarObserver(doc);
-  const tabBar = doc.getElementById(TAB_BAR_CONTAINER_ID) as HTMLElement | null;
-  const win = doc.defaultView;
-  if (!tabBar || !win) return;
-  if (!hasLibraryHomeButton(doc)) return;
-  const observer = new win.MutationObserver(() => {
-    // Read-only against the tab bar; writes only touch the VT sidebar, so
-    // this cannot retrigger itself.
-    syncLibraryHomeButton(doc);
-  });
-  observer.observe(tabBar, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-  });
-  (doc as any)[OBSERVER_KEY] = observer;
-}
-
-/** Connect/disconnect the observer to match the home button's existence. */
-export function syncNativeTabBarObserver(doc: Document): void {
-  const connected = !!(doc as any)[OBSERVER_KEY];
-  if (hasLibraryHomeButton(doc)) {
-    if (!connected) initNativeTabBarObserver(doc);
-  } else if (connected) {
-    destroyNativeTabBarObserver(doc);
-  }
-}
-
 /**
  * Toggle the native tab strip for all main windows. The strip's height
- * collapses/expands smoothly while the VT home button animates in/out in
- * parallel (both 0.3s).
+ * collapses/expands smoothly (0.3s); the upper VT library-tabs section stays
+ * visible in both states.
  */
 export function toggleNativeTabBar(doc: Document): void {
   const hidden = !isNativeTabBarHidden();
   setPref("verticalTabs.nativeTabBarHidden", hidden);
   for (const win of Zotero.getMainWindows()) {
-    const winDoc = win.document;
-    setNativeTabBarHiddenAnimated(winDoc, hidden);
-    if (hidden) {
-      showLibraryHomeButton(winDoc, true);
-      // Connect the mirror observer (the button now exists).
-      syncNativeTabBarObserver(winDoc);
-    } else {
-      hideLibraryHomeButton(winDoc, true);
-      // The button animates away over 300ms and still exists during the
-      // animation — disconnect explicitly instead of checking existence.
-      destroyNativeTabBarObserver(winDoc);
-    }
+    setNativeTabBarHiddenAnimated(win.document, hidden);
   }
 }
 
-/** Per-window teardown: observer off, tab bar restored, button removed. */
+/** Per-window teardown: tab bar restored, library section removed. */
 export function destroyNativeTabBarToggle(doc: Document): void {
-  destroyNativeTabBarObserver(doc);
   restoreNativeTabBar(doc);
   // Disconnect AFTER restore: restoreNativeTabBar runs the layout sync, whose
-  // ensureDocMutationObserver() would otherwise re-create the observer. This
-  // leaves the same end state as the old two-observer teardown.
+  // ensureDocMutationObserver() would otherwise re-create the observer.
   destroyDocMutationObserver(doc);
   for (const readerDoc of readerUIDocuments) {
     cancelReaderUIFrame(readerDoc);
@@ -685,5 +622,5 @@ export function destroyNativeTabBarToggle(doc: Document): void {
     delete (readerDoc as any)[READER_UI_OBSERVER_KEY];
   }
   readerUIDocuments.clear();
-  removeLibraryHomeButton(doc);
+  destroyLibraryTabsSection(doc);
 }

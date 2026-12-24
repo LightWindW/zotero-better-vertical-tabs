@@ -1,5 +1,9 @@
 import { dispatchVtEvent } from "../core/events";
-import { isInternalVtDrag } from "./dropTarget";
+import {
+  getActiveLibraryDragTabId,
+  isInternalVtDrag,
+  isLibraryTabDrag,
+} from "./dropTarget";
 import {
   applyExternalDropPreview,
   clearExternalDropIndicators,
@@ -241,15 +245,25 @@ export function initMainPaneDrop(doc: Document): void {
   };
 
   state.onDragEnter = (e: DragEvent) => {
-    if (isInternalVtDrag(e.dataTransfer)) return;
+    if (
+      isInternalVtDrag(e.dataTransfer) ||
+      isLibraryTabDrag(e.dataTransfer) ||
+      getActiveLibraryDragTabId(doc)
+    ) {
+      return;
+    }
     e.preventDefault();
     state.dragEnterCount++;
     handleDragEnter(state, doc);
   };
 
   state.onDragOver = (e: DragEvent) => {
-    if (isInternalVtDrag(e.dataTransfer)) {
-      // Internal drag is handled by existing VT row/category listeners.
+    if (
+      isInternalVtDrag(e.dataTransfer) ||
+      isLibraryTabDrag(e.dataTransfer) ||
+      getActiveLibraryDragTabId(doc)
+    ) {
+      // Internal / tab-bar drags are handled by their own listeners.
       return;
     }
     handleDragOver(state, doc, e);
@@ -264,7 +278,13 @@ export function initMainPaneDrop(doc: Document): void {
   };
 
   state.onDrop = (e: DragEvent) => {
-    if (isInternalVtDrag(e.dataTransfer)) return;
+    if (
+      isInternalVtDrag(e.dataTransfer) ||
+      isLibraryTabDrag(e.dataTransfer) ||
+      getActiveLibraryDragTabId(doc)
+    ) {
+      return;
+    }
     void handleDrop(state, doc, e);
   };
 

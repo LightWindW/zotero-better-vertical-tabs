@@ -24,7 +24,8 @@ export const collapsedStyles = `    #${SIDEBAR_ID}.vertical-tabs-sidebar-floatin
       pointer-events: none;
     }
 
-    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-item-close {
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-item-close,
+    #${SIDEBAR_ID}.vertical-tabs-sidebar-floating:not(.vertical-tabs-sidebar-expanded) .vertical-tabs-home-btn .vertical-tabs-item-close {
       display: none;
     }
 

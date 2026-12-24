@@ -7,10 +7,41 @@
  * per-element handlers or the external preview in externalDropPreview.ts.
  */
 
-export const VT_DRAG_MIME_TYPE = "application/x-better-vertical-tabs";
+import { LIBRARY_TRANSFER_TYPE } from "../sidebar/libraryTabsSection";
 
+export const VT_DRAG_MIME_TYPE = "application/x-better-vertical-tabs";
+/** Document key holding the tab id of an in-progress VT library-tab drag. */
+export const LIBRARY_DRAGGING_ID_KEY = "__vtLibraryTabDraggingId";
+
+/**
+ * Non-null while a library tab is being dragged from the VT upper section.
+ * Memory-backed fallback that does not depend on dataTransfer.types.
+ */
+export function getActiveLibraryDragTabId(doc: Document): string | null {
+  return ((doc as any)[LIBRARY_DRAGGING_ID_KEY] as string | null) ?? null;
+}
+/** Native Zotero 11 tab-bar drag MIME types (library or item tabs). */
+const NATIVE_TAB_TRANSFER_TYPES = ["zotero/tab", "zotero/pinned-tab"];
+
+/** True for a VT library-tab drag or a native Zotero tab-bar drag. */
+export function isLibraryTabDrag(dataTransfer: DataTransfer | null): boolean {
+  const types = dataTransfer?.types;
+  if (!types) return false;
+  const list = Array.from(types);
+  return (
+    list.includes(LIBRARY_TRANSFER_TYPE) ||
+    list.some((type) => NATIVE_TAB_TRANSFER_TYPES.includes(type))
+  );
+}
+
+/**
+ * True ONLY for VT item / category drags (VT_DRAG_MIME_TYPE). Library-tab
+ * drags carry LIBRARY_TRANSFER_TYPE and are handled exclusively by
+ * libraryTabDrop — they must never trigger item/category reorder previews or
+ * suppress native area behaviour as if they were item tabs.
+ */
 export function isInternalVtDrag(dataTransfer: DataTransfer | null): boolean {
-  return dataTransfer?.types.includes(VT_DRAG_MIME_TYPE) ?? false;
+  return dataTransfer?.types?.includes(VT_DRAG_MIME_TYPE) ?? false;
 }
 
 /**

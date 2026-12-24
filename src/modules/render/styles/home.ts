@@ -46,16 +46,80 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       transition: transform 0.2s ease-out;
     }
 
-    /* Home button block: shown at the top of the sidebar while the native
-       tab bar is hidden. */
+    /* Upper library-tabs section: always visible at the top of the sidebar,
+       mirroring every native library tab (Zotero 11+). Keeps the legacy
+       class names so collapsed / dark / hover-card / animation rules apply. */
     #${SIDEBAR_ID} .vertical-tabs-home-block {
       flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
       position: relative;
       z-index: 2;
       overflow: hidden;
       box-sizing: border-box;
       background: var(--material-sidepane, #f5f5f5);
-      transition: height 0.3s ease, opacity 0.3s ease;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-library-tabs {
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      max-height: 45vh;
+      overflow-y: auto;
+      overflow-x: hidden;
+      /* Grows by one row while previewing a drop below the last library tab. */
+      transition: padding-bottom 0.2s ease-out;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-drop-preview-shift {
+      transform: translateY(var(--vt-drop-shift-y, 0px));
+      will-change: transform;
+    }
+
+    /* Dragged library tab source row: collapses out of layout after the drag
+       image is captured (same visual model as .vertical-tabs-item's
+       vt-drag-source-collapsed), so a one-row blank gap can open elsewhere. */
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-library-source-collapsed {
+      height: 0 !important;
+      min-height: 0 !important;
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      margin-top: 0 !important;
+      margin-bottom: 0 !important;
+      overflow: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transition: none !important;
+    }
+
+    /* Blank placeholder shown when the window has no library tab at all,
+       so collections/searches can still be dropped into the upper section. */
+    #${SIDEBAR_ID} .vertical-tabs-library-empty {
+      display: none;
+      flex: 0 0 auto;
+      height: 32px;
+      margin: 4px;
+      border-radius: 4px;
+      outline: 1px dashed #999;
+      outline-offset: -1px;
+      opacity: var(--vt-content-opacity, 1);
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-block.is-empty .vertical-tabs-library-empty {
+      display: block;
+    }
+
+    /* Green insertion bar for library-tab reorder / drop preview. */
+    #${SIDEBAR_ID} .vertical-tabs-library-drop-indicator {
+      position: absolute;
+      left: 8px;
+      right: 8px;
+      height: 2px;
+      background: #42614D;
+      border-radius: 1px;
+      z-index: 10;
+      pointer-events: none;
+      transform: translateY(-50%);
     }
 
     #${SIDEBAR_ID} .vertical-tabs-home-btn {
@@ -110,6 +174,30 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+
+    /* Close button on library tabs: only present when >=2 library tabs are
+       open, revealed on hover (and via the shared hover-card row class). */
+    #${SIDEBAR_ID} .vertical-tabs-home-btn .vertical-tabs-item-close {
+      display: none;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-library-closable .vertical-tabs-item-close {
+      display: flex;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-library-closable:hover .vertical-tabs-item-close,
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-library-closable.vt-sidebar-row-hover .vertical-tabs-item-close {
+      opacity: 1;
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.active .vertical-tabs-item-close {
+      background: linear-gradient(to left, #fff 40%, transparent);
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.active:hover .vertical-tabs-item-close,
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.active.vt-sidebar-row-hover .vertical-tabs-item-close {
+      opacity: 1;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-home-separator {

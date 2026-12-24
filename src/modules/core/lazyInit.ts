@@ -63,11 +63,13 @@ import { destroyCategoryPreviewState } from "../drag/categoryPreview";
 import {
   applyNativeTabBarVisibility,
   destroyNativeTabBarToggle,
-  initNativeTabBarObserver,
-  isNativeTabBarHidden,
   syncNativeTabBarLayout,
 } from "../sidebar/nativeTabBarToggle";
-import { showLibraryHomeButton } from "../sidebar/libraryHomeButton";
+import { initLibraryTabsSection } from "../sidebar/libraryTabsSection";
+import {
+  destroyLibraryTabDrop,
+  initLibraryTabDrop,
+} from "../drag/libraryTabDrop";
 import { scheduleStartupUpdateCheck } from "../update/versionInfo";
 import { destroyUpdateBadge, initUpdateBadge } from "../update/updateBadge";
 import {
@@ -178,12 +180,11 @@ export async function initVerticalTabs(
             initMainPaneDrop(w.document);
             initNewCategoryDrop(w.document);
             ws.visible = true;
-            // Re-apply the hidden native tab bar + home button if persisted.
+            // Re-apply the hidden native tab bar; the upper library-tabs
+            // section is always visible and mirrors all native library tabs.
             applyNativeTabBarVisibility(w.document);
-            if (isNativeTabBarHidden()) {
-              showLibraryHomeButton(w.document, false);
-            }
-            initNativeTabBarObserver(w.document);
+            initLibraryTabsSection(w.document);
+            initLibraryTabDrop(w.document);
             // Re-scan existing tabs to re-inject reader VT
             scanOpenedTabs();
             dispatchVtEvent(w.document, "vertical-tabs:visibility-changed", {
@@ -192,6 +193,7 @@ export async function initVerticalTabs(
           } else {
             destroyMainPaneDrop(w.document);
             destroyNewCategoryDrop(w.document);
+            destroyLibraryTabDrop(w.document);
             destroyCategoryDragSource(w.document);
             destroyCategoryGapPreview(w.document);
             destroySelectionEvents(w.document);
@@ -366,14 +368,11 @@ export async function initVerticalTabs(
   // handler runs last within the same tick.
   initNewCategoryDrop(win.document);
 
-  // Restore the native tab bar visibility from prefs. When hidden, show the
-  // VT home button instantly (no animation) and keep it in sync with the
-  // native library tab via a MutationObserver.
+  // Restore the native tab bar visibility from prefs and create the always
+  // visible upper library-tabs section (mirrors all Zotero 11 library tabs).
   applyNativeTabBarVisibility(win.document);
-  if (isNativeTabBarHidden()) {
-    showLibraryHomeButton(win.document, false);
-  }
-  initNativeTabBarObserver(win.document);
+  initLibraryTabsSection(win.document);
+  initLibraryTabDrop(win.document);
 
   // 新版本红点（读本地缓存）+ 启动后延迟检查（24h 节流，不阻塞启动）。
   initUpdateBadge(win.document);
@@ -412,6 +411,7 @@ export function destroyVerticalTabs(win: Window): void {
   teardownCategoryDarkMode(win.document);
   destroyCategoryManager(win.document);
   destroySidebar(win.document);
+  destroyLibraryTabDrop(win.document);
   destroyMainPaneDrop(win.document);
   destroyNewCategoryDrop(win.document);
   destroyCategoryDragSource(win.document);

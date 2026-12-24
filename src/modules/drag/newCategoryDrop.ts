@@ -28,13 +28,19 @@ import {
   insertItemsIntoCategoryAt,
 } from "../track/dataStore";
 import { getCategoriesContainer, SIDEBAR_ID } from "../sidebar/sidebar";
+import { isLibrarySectionPointer } from "../sidebar/libraryTabsSection";
 import { showToast } from "../ui/toast";
 import { promptCategoryName } from "../ui/categoryNameDialog";
 import { markNewCategoryEntrance } from "../render/categoryEntrance";
 import { buildMultiEntries, getMultiDragTabIds } from "./multiDrag";
 import { clearTabSelection } from "./multiSelect";
 import { getDraggedTabId } from "./itemDragState";
-import { clearAllDropVisuals, isInternalVtDrag } from "./dropTarget";
+import {
+  clearAllDropVisuals,
+  getActiveLibraryDragTabId,
+  isInternalVtDrag,
+  isLibraryTabDrag,
+} from "./dropTarget";
 import { clearCategoryPreview } from "./categoryPreview";
 import { clearItemShiftPreview } from "./dropPreview";
 import { clearAllItemDropIndicators } from "./dropZoneIndicator";
@@ -74,6 +80,9 @@ export function isNewCategoryZonePointer(
   doc: Document,
   clientY: number,
 ): boolean {
+  // "New category" belongs to normal tabs only: the upper library-tabs
+  // section has its own drop preview and must never expand this zone.
+  if (isLibrarySectionPointer(doc, clientY)) return false;
   const state = peekState(doc);
   if (!state) return false;
   if (state.visible && state.zone) {
@@ -109,6 +118,9 @@ function ensureZone(doc: Document, state: NewCategoryDropState): HTMLElement {
   inner.appendChild(label);
   zone.appendChild(inner);
   zone.addEventListener("dragover", (e: DragEvent) => {
+    // Dragging a library tab (VT or native tab bar) is never a category action.
+    if (isLibraryTabDrag(e.dataTransfer) || getActiveLibraryDragTabId(doc))
+      return;
     const internal = isInternalVtDrag(e.dataTransfer);
     // Not a target for category reorder drags.
     if (internal && !getDraggedTabId(doc)) return;
@@ -170,6 +182,8 @@ function hideZone(doc: Document, state: NewCategoryDropState): void {
  * top with the dragged content inside. Cancel = nothing ever changed.
  */
 async function onZoneDrop(doc: Document, e: DragEvent): Promise<void> {
+  if (isLibraryTabDrag(e.dataTransfer) || getActiveLibraryDragTabId(doc))
+    return;
   const internal = isInternalVtDrag(e.dataTransfer);
   const dragData = e.dataTransfer?.getData("text/plain") || "";
   const isItemDrag = internal && !!dragData && !dragData.startsWith("cat:");
@@ -244,6 +258,14 @@ async function onZoneDrop(doc: Document, e: DragEvent): Promise<void> {
 }
 
 function handleSidebarDragOver(doc: Document, e: DragEvent): void {
+  // Library-tab drags (from either the VT upper section or the native tab bar)
+  // must never expand the "New Category" zone, and any zone already expanded
+  // from a previous drag must collapse.
+  if (isLibraryTabDrag(e.dataTransfer) || getActiveLibraryDragTabId(doc)) {
+    const state = peekState(doc);
+    if (state?.visible) hideZone(doc, state);
+    return;
+  }
   const internal = isInternalVtDrag(e.dataTransfer);
   // Category reorder drags never trigger the zone.
   if (internal && !getDraggedTabId(doc)) return;

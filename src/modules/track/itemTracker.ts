@@ -18,6 +18,7 @@ import {
   clearItemInfoCache,
   invalidateItemInfo,
 } from "../render/itemInfoCache";
+import { isLibraryTabId } from "../utils/libraryTabs";
 
 export interface OpenedPDF {
   itemId: number;
@@ -962,10 +963,24 @@ function buildDesiredTabOrder(
   categories: { order: number; tabIds: string[] }[],
   uncategorizedOrder: string[],
   internalTabs: any[],
+  ztabs?: any,
 ): string[] {
-  const desired: string[] = [];
   const seen = new Set<string>();
 
+  // Zotero 11: pinned tabs come first, library tabs can be multiple and can
+  // be closed or pinned — `internalTabs[0]` is no longer necessarily the
+  // single library tab. Keep pinned and all library tabs in their native
+  // order; VT only governs the order of normal (item) tabs.
+  const fixed: string[] = [];
+  for (const tab of internalTabs) {
+    const id = String(tab.id ?? "");
+    if (id && (tab.pinned || isLibraryTabId(ztabs, id))) {
+      fixed.push(id);
+      seen.add(id);
+    }
+  }
+
+  const desired: string[] = [];
   const sorted = [...categories].sort((a, b) => a.order - b.order);
   for (const cat of sorted) {
     for (const tabId of cat.tabIds) {
@@ -982,7 +997,7 @@ function buildDesiredTabOrder(
     }
   }
 
-  // Add remaining tabs not in VT order at the end
+  // Add remaining normal tabs not in VT order at the end
   for (const tab of internalTabs) {
     const tid = String(tab.id ?? "");
     if (tid && !seen.has(tid)) {
@@ -991,22 +1006,7 @@ function buildDesiredTabOrder(
     }
   }
 
-  // Build final order: library tab (index 0) stays first
-  const finalOrder: string[] = [];
-  const seenFinal = new Set<string>();
-  const libraryTabId = String(internalTabs[0]?.id ?? "");
-  if (libraryTabId) {
-    finalOrder.push(libraryTabId);
-    seenFinal.add(libraryTabId);
-  }
-  for (const tid of desired) {
-    if (!seenFinal.has(tid)) {
-      finalOrder.push(tid);
-      seenFinal.add(tid);
-    }
-  }
-
-  return finalOrder;
+  return [...fixed, ...desired];
 }
 
 function getTabIds(tabs: any[] | undefined): string[] {
@@ -1035,6 +1035,7 @@ function doSyncTabOrderToNative(
     categories,
     uncategorizedOrder,
     internalTabs,
+    ztabs,
   );
   const desiredOpenOrder: string[] = [];
   const seen = new Set<string>();
@@ -1070,6 +1071,21 @@ function doSyncTabOrderToNative(
     }
   }
 
+  // Pinned tabs and all library tabs keep their native positions; Zotero 11
+  // rejects move() below the first unpinned index, and VT must not shuffle
+  // library tabs away from the upper section's mirrored order.
+  const fixedIds = new Set<string>();
+  let minIndex = 0;
+  (internalTabs ?? []).forEach((tab, index) => {
+    const id = String(tab.id ?? "");
+    if (tab.pinned) {
+      fixedIds.add(id);
+      minIndex = Math.max(minIndex, index + 1);
+    } else if (isLibraryTabId(ztabs, id)) {
+      fixedIds.add(id);
+    }
+  });
+
   // Skip if already correct
   if (arraysEqual(desiredOpenOrder, currentIds)) {
     return;
@@ -1087,11 +1103,15 @@ function doSyncTabOrderToNative(
         internalTabs = (ztabs as any)?._tabs as any[] | undefined;
         if (!internalTabs) break;
         const tabId = desiredOpenOrder[targetIdx];
+        if (fixedIds.has(tabId)) continue;
         const currentIdx = internalTabs.findIndex(
           (t) => String(t.id ?? "") === tabId,
         );
         if (currentIdx < 0) continue;
-        const safeTargetIdx = Math.min(targetIdx, internalTabs.length - 1);
+        const safeTargetIdx = Math.max(
+          minIndex,
+          Math.min(targetIdx, internalTabs.length - 1),
+        );
         if (currentIdx !== safeTargetIdx) {
           ztabs.move(tabId, safeTargetIdx);
         }
@@ -1105,28 +1125,33 @@ function doSyncTabOrderToNative(
   internalTabs = (ztabs as any)?._tabs as any[] | undefined;
   currentIds = getTabIds(internalTabs);
 
-  // Fallback / ensure: rebuild the current _tabs array in the desired order.
+  // Fallback / ensure: rebuild the current _tabs array in the desired order,
+  // preserving the native prefix of pinned and library tabs.
   if (
     internalTabs &&
     internalTabs.length >= 2 &&
     !arraysEqual(desiredOpenOrder, currentIds)
   ) {
     try {
-      const tabById = new Map<string, any>();
+      const fixedOrdered: any[] = [];
+      const restById = new Map<string, any>();
       for (const tab of internalTabs) {
         const id = String(tab.id ?? "");
-        if (id) tabById.set(id, tab);
+        if (!id) continue;
+        if (fixedIds.has(id)) fixedOrdered.push(tab);
+        else restById.set(id, tab);
       }
-      const orderedTabs: any[] = [];
+      const orderedTabs = [...fixedOrdered];
+      const placed = new Set<string>();
       for (const id of desiredOpenOrder) {
-        const tab = tabById.get(id);
-        if (tab) orderedTabs.push(tab);
-      }
-      for (const tab of internalTabs) {
-        const id = String(tab.id ?? "");
-        if (id && !seen.has(id)) {
+        const tab = restById.get(id);
+        if (tab && !placed.has(id)) {
           orderedTabs.push(tab);
+          placed.add(id);
         }
+      }
+      for (const [id, tab] of restById) {
+        if (!placed.has(id)) orderedTabs.push(tab);
       }
       internalTabs.splice(0, internalTabs.length, ...orderedTabs);
     } catch (err) {

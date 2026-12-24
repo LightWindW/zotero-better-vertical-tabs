@@ -11,6 +11,7 @@
  */
 
 import { getCategoriesContainer, SIDEBAR_ID } from "../sidebar/sidebar";
+import { isLibrarySectionPointer } from "../sidebar/libraryTabsSection";
 import { isInternalVtDrag } from "../drag/dropTarget";
 import { decideCategoryDropAction } from "../drag/categoryDropAction";
 import { clearDropPreview, clearItemShiftPreview } from "../drag/dropPreview";
@@ -123,8 +124,9 @@ export function attachCategoryContainerDragEvents(
     if (!data?.startsWith("cat:")) return;
     const first = getFirstCategoryWrapper(doc);
     if (!first) return;
-    // Only the area ABOVE the first category; elsewhere the wrapper and
-    // container handlers are in charge.
+    // Only the area ABOVE the first category and BELOW the library section;
+    // elsewhere the wrapper and container handlers are in charge.
+    if (isLibrarySectionPointer(doc, e.clientY)) return;
     if (e.clientY >= first.getBoundingClientRect().top) return;
     e.preventDefault();
     applyCategoryGapPreview(doc, first, "before");
@@ -136,6 +138,7 @@ export function attachCategoryContainerDragEvents(
     if (!data?.startsWith("cat:")) return;
     const first = getFirstCategoryWrapper(doc);
     if (!first) return;
+    if (isLibrarySectionPointer(doc, e.clientY)) return;
     if (e.clientY >= first.getBoundingClientRect().top) return;
     e.preventDefault();
     dispatchCategoryReorderAtGap(

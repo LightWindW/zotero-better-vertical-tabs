@@ -42,7 +42,8 @@ export const overlaysStyles = `      #${SIDEBAR_ID} .vertical-tabs-item-reader-l
         background: linear-gradient(to right, transparent, var(--vt-close-bg, #303030) 60%);
       }
 
-      #${SIDEBAR_ID} .vertical-tabs-item.active .vertical-tabs-item-close {
+      #${SIDEBAR_ID} .vertical-tabs-item.active .vertical-tabs-item-close,
+      #${SIDEBAR_ID} .vertical-tabs-home-btn.active .vertical-tabs-item-close {
         background: linear-gradient(to left, #626262 40%, transparent);
       }
 
