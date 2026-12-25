@@ -306,7 +306,11 @@ function isPreviewActive(container: Element): boolean {
   );
 }
 
-function enterPreview(container: Element, doc: Document): void {
+function enterPreview(
+  container: Element,
+  doc: Document,
+  immediate = false,
+): void {
   const htmlEl = container as HTMLElement;
   const state = getState(doc);
 
@@ -328,6 +332,19 @@ function enterPreview(container: Element, doc: Document): void {
 
   const target = getPreviewTargetElement(container);
   if (!target) return;
+
+  if (immediate) {
+    // Origin-slot preview at dragstart: the container has just lost the source
+    // row in this same synchronous task, so pin the final target height BEFORE
+    // enabling the preview class's height transition. No frame ever paints the
+    // in-between shrunk container and nothing animates height open.
+    const targetHeight = computePreviewHeight(doc, container);
+    state.previewHeights.set(container, targetHeight);
+    applyPreviewHeight(container, targetHeight, doc);
+    addPreviewClass(container);
+    void target.offsetHeight;
+    return;
+  }
 
   // 1. Pin the STARTING height: the container's actual resting height — which is
   //    0 for a collapsed category. Pin it explicitly so the browser has a
@@ -357,6 +374,7 @@ function enterPreview(container: Element, doc: Document): void {
 export function applyCategoryPreview(
   doc: Document,
   targetContainer: Element,
+  opts?: { immediate?: boolean },
 ): void {
   const state = getState(doc);
 
@@ -380,7 +398,7 @@ export function applyCategoryPreview(
     schedulePreviewClear(state, state.target, doc);
   }
 
-  enterPreview(targetContainer, doc);
+  enterPreview(targetContainer, doc, opts?.immediate ?? false);
   state.target = targetContainer as HTMLElement;
 }
 

@@ -12,6 +12,7 @@
  */
 
 import { findRowsByTabIds } from "../drag/findRowsByTabIds";
+import { isFloatDragActive } from "../drag/floatDragCard";
 import { measureRowGeometry } from "./boxMeasure";
 import { createDocMark } from "./oneShotMark";
 
@@ -19,6 +20,7 @@ const FIRST_FADE_MS = 200;
 const ROW_ANIMATION_MS = 250;
 const STAGGER_MS = 70;
 const MULTI_RELEASE_CLASS = "vt-multi-release";
+const SETTLE_CLASS = "vt-drop-settle";
 
 const releaseMark = createDocMark<string[]>({
   key: "__vtMultiTabRelease",
@@ -48,6 +50,10 @@ export function playMultiTabRelease(
 ): void {
   const rows = findRowsByTabIds(container, tabIds);
   if (!rows.length) return;
+  // When a custom floating drag card is handling the landing animation, the
+  // real rows must stay at their natural final geometry (no fade/settle/scale
+  // animation underneath the card — that caused visible double-text overlap).
+  if (isFloatDragActive(doc)) return;
   const win = doc.defaultView;
 
   // Measure natural geometry BEFORE pinning (content-box heights), then pin
@@ -71,7 +77,8 @@ export function playMultiTabRelease(
   });
   void rows[0].offsetHeight;
 
-  // First row fades in immediately...
+  // First row fades in immediately and springs into its new slot...
+  rows[0].classList.add(SETTLE_CLASS);
   rows[0].style.opacity = "1";
   // ...then the rest unfold one after another.
   rows.forEach((row, i) => {
@@ -96,7 +103,7 @@ export function playMultiTabRelease(
   win?.setTimeout(() => {
     for (const row of rows) {
       if (!row.isConnected) continue;
-      row.classList.remove(MULTI_RELEASE_CLASS);
+      row.classList.remove(MULTI_RELEASE_CLASS, SETTLE_CLASS);
       row.style.height = "";
       row.style.minHeight = "";
       row.style.paddingTop = "";

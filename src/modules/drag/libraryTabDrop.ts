@@ -19,6 +19,12 @@
 
 import { getZoteroTabs } from "../track/itemTracker";
 import { SIDEBAR_ID } from "../render/styles";
+import { clearRipple, RIPPLE_STAGGER_MS } from "./dragRipple";
+import {
+  finishFloatDrag,
+  removeFloatDragImmediate,
+  startFloatDrag,
+} from "./floatDragCard";
 import {
   getActiveLibraryDragTabId,
   LIBRARY_DRAGGING_ID_KEY,
@@ -43,6 +49,7 @@ const SHIFT_CLASS = "vt-drop-preview-shift";
 /** Flex items do NOT collapse margins: each row has 4px top + 4px bottom. */
 const ROW_MARGIN_TOTAL_PX = 8;
 const DEFAULT_ROW_HEIGHT_PX = 36;
+const INDICATOR_FADE_MS = 160;
 const DROP_KEY = "__vtLibraryTabDropHandlers";
 
 interface LibraryDropHandlers {
@@ -75,6 +82,7 @@ function removeBoundListeners(doc: Document): void {
 
 interface DropPreviewState {
   indicator: HTMLElement | null;
+  indicatorFadeTimer: number | undefined;
   shifted: HTMLElement[];
   slot: number;
   kind: "library-tab" | "collection" | null;
@@ -88,6 +96,7 @@ function getPreviewState(doc: Document): DropPreviewState {
   if (!state) {
     state = {
       indicator: null,
+      indicatorFadeTimer: undefined,
       shifted: [],
       slot: -1,
       kind: null,
@@ -190,13 +199,37 @@ function getFirstUnpinnedIndex(ztabs: any): number {
   return index === -1 ? tabs.length : index;
 }
 
-function clearPreview(doc: Document): void {
+function cancelIndicatorFade(doc: Document, state: DropPreviewState): void {
+  if (state.indicatorFadeTimer !== undefined) {
+    doc.defaultView?.clearTimeout(state.indicatorFadeTimer);
+    state.indicatorFadeTimer = undefined;
+  }
+}
+
+/** Fade out the insertion line, keeping it briefly so it can glide if the
+ *  drag returns to the list before the fade completes. */
+function hideIndicator(doc: Document): void {
   const state = getPreviewState(doc);
-  state.indicator?.remove();
-  state.indicator = null;
+  const indicator = state.indicator;
+  if (!indicator) return;
+  cancelIndicatorFade(doc, state);
+  indicator.style.opacity = "0";
+  indicator.style.setProperty("--vt-indicator-scale", "0");
+  state.indicatorFadeTimer = doc.defaultView?.setTimeout(() => {
+    state.indicatorFadeTimer = undefined;
+    if (state.indicator === indicator) {
+      indicator.remove();
+      state.indicator = null;
+    }
+  }, INDICATOR_FADE_MS);
+}
+
+function clearShiftPreview(doc: Document): void {
+  const state = getPreviewState(doc);
   for (const row of state.shifted) {
     row.classList.remove(SHIFT_CLASS);
     row.style.removeProperty("--vt-drop-shift-y");
+    clearRipple(row);
   }
   state.shifted = [];
   if (state.savedPaddingBottom !== null) {
@@ -209,16 +242,31 @@ function clearPreview(doc: Document): void {
   state.draggedId = null;
 }
 
-/** Full drag teardown (drop, Esc/cancel, plugin disable): restore source row. */
-function cleanupLibraryDrag(doc: Document): void {
+function clearPreview(doc: Document): void {
+  clearShiftPreview(doc);
+  hideIndicator(doc);
+}
+
+/** Full drag teardown: finish the floating card (or remove it immediately). */
+function cleanupLibraryDrag(
+  doc: Document,
+  finishMode?: "land" | "cancel",
+): void {
+  if (finishMode) finishFloatDrag(doc, finishMode);
+  else removeFloatDragImmediate(doc);
   const list = getLibraryList(doc);
   if (list) {
     for (const row of getAllRows(list)) {
       row.classList.remove(LIBRARY_SOURCE_COLLAPSED_CLASS);
     }
+    doc.getElementById(SIDEBAR_ID)?.classList.remove("vt-dragging");
   }
   setDraggingId(doc, null);
   clearPreview(doc);
+  const state = getPreviewState(doc);
+  cancelIndicatorFade(doc, state);
+  state.indicator?.remove();
+  state.indicator = null;
 }
 
 function applyPreview(
@@ -242,7 +290,8 @@ function applyPreview(
 
   // Clear old shifts BEFORE measuring so rects are in natural (unshifted)
   // positions and the new indicator never inherits stale offsets.
-  clearPreview(doc);
+  clearShiftPreview(doc);
+  cancelIndicatorFade(doc, state);
 
   const listRect = list.getBoundingClientRect();
   const rowHeight = rows.length
@@ -255,7 +304,7 @@ function applyPreview(
   let indicatorTop: number;
 
   if (rows.length === 0) {
-    // No visible library tab: center the green bar in the dashed empty box
+    // No visible library tab: center the line in the dashed empty box
     // (which itself already reserves one row's worth of space).
     const empty = block.querySelector(
       `.${LIBRARY_EMPTY_CLASS}`,
@@ -273,6 +322,8 @@ function applyPreview(
     state.savedPaddingBottom = list.style.paddingBottom;
     list.style.paddingBottom = `${shiftHeight}px`;
 
+    // Measure in natural coordinates BEFORE applying transforms so rects are
+    // in unshifted positions (exact baseline indicatorTop formula).
     if (slot < rows.length) {
       // Blank one-row gap opens above rows[slot]; the new row's box occupies
       // [target.top, target.top + rowHeight] in natural coordinates.
@@ -280,12 +331,16 @@ function applyPreview(
       indicatorTop = rect.top - listRect.top + list.scrollTop + rowHeight / 2;
       for (let i = slot; i < rows.length; i++) {
         rows[i].style.setProperty("--vt-drop-shift-y", `${shiftHeight}px`);
+        rows[i].style.setProperty(
+          "--vt-ripple-delay",
+          `${(i - slot) * RIPPLE_STAGGER_MS}ms`,
+        );
         rows[i].classList.add(SHIFT_CLASS);
         shifted.push(rows[i]);
       }
     } else {
       // Append below the last row: its top border sits 8px (two 4px margins)
-      // below the last row's bottom border.
+      // below the last row's bottom border. No row is shifted on append.
       const rect = rows[rows.length - 1].getBoundingClientRect();
       indicatorTop =
         rect.bottom -
@@ -296,13 +351,23 @@ function applyPreview(
     }
   }
 
-  const indicator = doc.createElementNS(
-    "http://www.w3.org/1999/xhtml",
-    "div",
-  ) as HTMLElement;
-  indicator.className = LIBRARY_INDICATOR_CLASS;
+  // Reuse the indicator element; position (`top`) updates immediately via CSS.
+  let indicator = state.indicator;
+  if (!indicator || indicator.parentElement !== list) {
+    indicator?.remove();
+    indicator = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "div",
+    ) as HTMLElement;
+    indicator.className = LIBRARY_INDICATOR_CLASS;
+    indicator.style.top = `${indicatorTop}px`;
+    indicator.style.setProperty("--vt-indicator-scale", "0");
+    list.appendChild(indicator);
+    void indicator.offsetHeight;
+  }
   indicator.style.top = `${indicatorTop}px`;
-  list.appendChild(indicator);
+  indicator.style.setProperty("--vt-indicator-scale", "1");
+  indicator.style.opacity = "1";
 
   state.indicator = indicator;
   state.shifted = shifted;
@@ -475,26 +540,37 @@ export function initLibraryTabDrop(doc: Document): void {
     const id = row.dataset.tabId;
     if (!id) return;
     setDraggingId(doc, id);
+    // Opaque rounded floating card replaces the native ghost drag image.
+    startFloatDrag(doc, row, e, "library");
+    sidebar.classList.add("vt-dragging");
     if (e.dataTransfer) {
       e.dataTransfer.setData(LIBRARY_TRANSFER_TYPE, id);
       e.dataTransfer.effectAllowed = "move";
     }
 
-    // Collapse after the browser has captured the drag image, exactly like
-    // itemRow.ts's vt-drag-source-collapsed — original slot disappears.
+    // Close up the original slot on the next task (main-thread timers run
+    // even if Gecko's modal drag loop throttles rAF).
+    let collapsed = false;
     const collapse = () => {
-      if (getDraggingId(doc) === id && row.isConnected) {
+      if (collapsed) return;
+      collapsed = true;
+      if (
+        getDraggingId(doc) === id &&
+        row.isConnected &&
+        list.contains(row) &&
+        !row.classList.contains("vt-drag-float-card")
+      ) {
         row.classList.add(LIBRARY_SOURCE_COLLAPSED_CLASS);
       }
     };
-    if (typeof doc.defaultView?.requestAnimationFrame === "function") {
-      doc.defaultView.requestAnimationFrame(collapse);
+    if (typeof doc.defaultView?.setTimeout === "function") {
+      doc.defaultView.setTimeout(collapse, 0);
     } else {
       collapse();
     }
   };
 
-  const onDragEnd = () => cleanupLibraryDrag(doc);
+  const onDragEnd = () => cleanupLibraryDrag(doc, "cancel");
 
   // Listen at the sidebar level so moving the pointer below the library
   // section (over normal tabs / categories / new-category strip) keeps the
@@ -582,7 +658,7 @@ export function initLibraryTabDrop(doc: Document): void {
     const minSlot = isDraggedTabPinned(doc) ? 0 : getPinnedPrefixCount(rows);
     const slot = computeSlotForRows(rows, e.clientY, minSlot);
     if (draggedId) reorderLibraryTab(doc, draggedId, slot);
-    cleanupLibraryDrag(doc);
+    cleanupLibraryDrag(doc, "land");
   };
 
   const handlers: LibraryDropHandlers = {

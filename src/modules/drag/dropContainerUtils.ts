@@ -20,7 +20,9 @@ export function getContainerVisibleItems(
   return allItems.filter(
     (el) =>
       !el.classList.contains("vt-drag-source-collapsed") &&
-      !el.classList.contains("vt-multi-source-collapse"),
+      !el.classList.contains("vt-multi-source-collapse") &&
+      !el.hasAttribute("data-vt-source-proxy") &&
+      !el.classList.contains("vt-drag-return-slot"),
   );
 }
 

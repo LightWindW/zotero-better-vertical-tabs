@@ -136,17 +136,20 @@ export function applyCategoryGapPreview(
       : 0;
 
   cancelIndicatorTimeout(doc, state);
+  const top = `${gapLayoutTop + GAP_HEIGHT_PX / 2 - 0.5}px`;
   let indicator = state.indicator;
   if (!indicator || !indicator.isConnected) {
     indicator = doc.createElement("div");
     indicator.className = INDICATOR_CLASS;
+    indicator.style.top = top;
+    indicator.style.setProperty("--vt-indicator-scale", "0");
     container.appendChild(indicator);
     state.indicator = indicator;
-    // Commit the initial transparent state before fading in.
-    indicator.style.top = `${gapLayoutTop + GAP_HEIGHT_PX / 2 - 1}px`;
+    // Commit the collapsed, transparent state before growing from the middle.
     void indicator.offsetHeight;
   }
-  indicator.style.top = `${gapLayoutTop + GAP_HEIGHT_PX / 2 - 1}px`;
+  indicator.style.top = top;
+  indicator.style.setProperty("--vt-indicator-scale", "1");
   indicator.style.opacity = "1";
 }
 
@@ -174,6 +177,7 @@ export function clearCategoryGapPreview(doc: Document, animate = true): void {
     return;
   }
   indicator.style.opacity = "0";
+  indicator.style.setProperty("--vt-indicator-scale", "0");
   const win = doc.defaultView;
   state.indicatorTimeout = win?.setTimeout(() => {
     state.indicatorTimeout = undefined;
@@ -243,11 +247,13 @@ export function spawnGapIndicatorFadeOut(
     container.appendChild(indicator);
     state.indicator = indicator;
   }
-  indicator.style.top = `${layoutTopPx + GAP_HEIGHT_PX / 2 - 1}px`;
+  indicator.style.top = `${layoutTopPx + GAP_HEIGHT_PX / 2 - 0.5}px`;
+  indicator.style.setProperty("--vt-indicator-scale", "1");
   indicator.style.opacity = "1";
   // Commit the fully visible state, then fade out.
   void indicator.offsetHeight;
   indicator.style.opacity = "0";
+  indicator.style.setProperty("--vt-indicator-scale", "0");
   const win = doc.defaultView;
   state.indicatorTimeout = win?.setTimeout(() => {
     state.indicatorTimeout = undefined;

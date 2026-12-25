@@ -18,6 +18,11 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       color: var(--material-text, #222);
       user-select: none;
       --vt-content-opacity: 1;
+      /* Almost-critically-damped spring (~1% overshoot, settles in 0.25s).
+         Used for drag lift settle, ripple avoidance and drop-hint gliding. */
+      --vt-drag-spring: linear(0, 0.008, 0.03, 0.075, 0.14, 0.22, 0.35, 0.55, 0.72, 0.86, 0.94, 0.985, 1.008, 1.012, 1.006, 1.001, 1);
+      /* Small pop for the picked-up row. */
+      --vt-drag-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
     }
 
     #${SIDEBAR_ID}[hidden] {
@@ -236,7 +241,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
     #${SIDEBAR_ID} .vertical-tabs-category {
       display: grid;
       grid-template-rows: auto 1fr;
-      transition: grid-template-rows 0s ease, outline-color 0.3s ease, background 0.3s ease, transform 0.2s ease-out;
+      transition: grid-template-rows 0s ease, outline-color 0.3s ease, background 0.3s ease, transform 0.25s var(--vt-drag-spring);
       margin-bottom: 2px;
       position: relative;
       outline: 1px dashed transparent;

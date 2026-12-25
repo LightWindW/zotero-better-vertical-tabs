@@ -48,9 +48,15 @@ function scheduleCleanup(doc: Document, fn: () => void, delayMs: number): void {
 }
 
 function findRow(doc: Document, tabId: string): HTMLElement | null {
-  return doc.querySelector(
+  const rows = doc.querySelectorAll<HTMLElement>(
     `.vertical-tabs-item[data-tab-id="${CSS.escape(tabId)}"]`,
-  ) as HTMLElement | null;
+  );
+  for (const row of rows) {
+    if (row.classList.contains("vt-drag-float-card")) continue;
+    if (row.hasAttribute("data-vt-source-proxy")) continue;
+    return row;
+  }
+  return null;
 }
 
 /** Stash the ordered (visual) tabIds of the multi drag. */

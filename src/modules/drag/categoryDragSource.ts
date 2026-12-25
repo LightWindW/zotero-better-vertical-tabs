@@ -197,10 +197,22 @@ export function endCategoryDragSource(doc: Document): void {
   if (t !== undefined) state.timeouts.push(t);
 }
 
-export function destroyCategoryDragSource(doc: Document): void {
+/**
+ * Clear ONLY the drag-source state machine (timers, rAF, STATE_KEY) without
+ * touching wrapper DOM styles. Used when the original category header itself
+ * became the floating card (floatDragCard.ts owns returning it and restoring
+ * the wrapper geometry). Also unlocks isDragRenderLocked for the drop render.
+ */
+export function endCategoryDragSourceStateOnly(doc: Document): void {
   const state = peekState(doc);
   if (!state) return;
   cancelStateRaf(doc, state);
   clearStateTimeouts(doc, state);
-  delete (doc as any)[STATE_KEY];
+  if ((doc as any)[STATE_KEY] === state) {
+    delete (doc as any)[STATE_KEY];
+  }
+}
+
+export function destroyCategoryDragSource(doc: Document): void {
+  endCategoryDragSourceStateOnly(doc);
 }

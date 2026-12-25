@@ -27,6 +27,7 @@ import {
   resetCategoryGapPreview,
   spawnGapIndicatorFadeOut,
 } from "./categoryGapPreview";
+import { isFloatDragActive } from "./floatDragCard";
 
 const ANIMATION_TIMER_KEY = "__vtCategoryReleaseAnimationTimer";
 const HEADER_FADE_MS = 300;
@@ -76,6 +77,15 @@ export function playCategoryRelease(
   const el = container.querySelector(
     `.vertical-tabs-category[data-category-id="${CSS.escape(info.categoryId)}"]`,
   ) as HTMLElement | null;
+
+  // Float card handoff already flies the original header onto its exact new
+  // slot and plays the centered line-collapse exit from its release position —
+  // suppress the opacity fade-in / collapse-expand release underneath and only
+  // drop stale gap bookkeeping (do NOT spawn a second bar over the collapsing one).
+  if (isFloatDragActive(doc)) {
+    resetCategoryGapPreview(doc);
+    return;
+  }
   if (!el) return;
 
   // Green-bar handoff: the drop left the gap visible in the old DOM (whose

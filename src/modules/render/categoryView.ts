@@ -13,12 +13,17 @@ import type { Category } from "../track/dataStore";
 import type { OpenedPDF } from "../track/itemTracker";
 import { clearTabSelection, getSelectedTabCount } from "../drag/multiSelect";
 import {
-  endCategoryDragSource,
+  endCategoryDragSourceStateOnly,
   getCategoryDragSource,
   isCategoryDragDropped,
   markCategoryDragDropped,
   startCategoryDragSource,
 } from "../drag/categoryDragSource";
+import {
+  captureFloatReleaseLineSnapshot,
+  finishFloatDrag,
+  startFloatDrag,
+} from "../drag/floatDragCard";
 import { isInternalVtDrag, VT_DRAG_MIME_TYPE } from "../drag/dropTarget";
 import {
   computeCategoryReorderInsertBefore,
@@ -168,34 +173,48 @@ export function createCategoryElement(
 
   // ── Category drag reorder ──
   header.addEventListener("dragstart", (e: DragEvent) => {
+    // The original header node survives a drop handoff inside a NEW wrapper;
+    // never use the creation-time `wrapper` closure (it may be detached).
+    const liveWrapper =
+      (header.closest(".vertical-tabs-category") as HTMLElement | null) ||
+      wrapper;
+    const liveCatId = liveWrapper.dataset.categoryId || category.id;
     const dt = e.dataTransfer;
     if (dt) {
-      dt.setData("text/plain", `cat:${category.id}`);
+      dt.setData("text/plain", `cat:${liveCatId}`);
       dt.setData(VT_DRAG_MIME_TYPE, "1");
       dt.effectAllowed = "move";
     }
     // Edge case: dragging a category header clears any tab selection (0.2s
     // fade) and proceeds with the normal category-reorder drag.
     if (getSelectedTabCount(doc) > 0) clearTabSelection(doc);
-    // Smoothly collapse the source category (if expanded), then fade its
-    // wrapper out so the original slot disappears. Persisted state is left
-    // untouched; the pre-drag collapsed flag drives the release animation.
-    startCategoryDragSource(doc, wrapper, category.id);
+    // Use the ORIGINAL category header element itself as the rounded floating
+    // card (colored with this category's color, transparent native ghost).
+    startFloatDrag(doc, header, e, "category");
+    // Smoothly collapse/fade the source wrapper in the list so the old slot
+    // closes up and the baseline 36px gap preview stays unchanged. Persisted
+    // collapsed state is untouched.
+    startCategoryDragSource(doc, liveWrapper, liveCatId);
     // Freeze the row DOM while the category reorder drag is active (same
     // rationale as the item drag: a rebuild kills the drag previews).
     deferScheduledRenderWhileDragging(doc);
   });
 
   header.addEventListener("dragend", () => {
-    // Cancel path (no successful drop): fade the source wrapper back in and
-    // re-expand if needed, and slide the gap preview closed. Drop path: only
-    // clears state; the gap stays put (its shifted geometry matches the
-    // fresh DOM), the re-render destroys it, and the release animation takes
-    // over with the bar handoff.
+    // Float card springs back to source (cancel) or flies into the new slot
+    // (drop) and hands off the SAME header node back into its wrapper.
     const dropped = isCategoryDragDropped(doc);
-    endCategoryDragSource(doc);
-    if (!dropped) clearCategoryGapPreview(doc, true);
-    flushDeferredRender(doc);
+    endCategoryDragSourceStateOnly(doc);
+    // Snapshot the gap bar before cancel clears it so it can contract from
+    // both ends toward its center during the return flight.
+    captureFloatReleaseLineSnapshot(doc);
+    // Clear the gap shift before computing cancel flight targets so positions
+    // are already natural (drop keeps the gap until the fresh render replaces it).
+    if (!dropped) clearCategoryGapPreview(doc, false);
+    finishFloatDrag(doc, dropped ? "land" : "cancel", () =>
+      flushDeferredRender(doc),
+    );
+    if (dropped) flushDeferredRender(doc);
   });
 
   wrapper.addEventListener("dragover", (e: DragEvent) => {
@@ -254,9 +273,15 @@ export function createCategoryElement(
   header.appendChild(count);
 
   header.addEventListener("click", () => {
-    const collapsed = toggleCategoryCollapseAnimated(doc, wrapper);
-    dispatchVtEvent(wrapper, "vertical-tabs:category-toggle-collapsed", {
-      categoryId: category.id,
+    // Resolve the CURRENT wrapper from the DOM: after a drag landing this
+    // original header lives inside a freshly rendered wrapper, and closing
+    // over the old detached wrapper toggles nothing and bubbles nowhere.
+    const liveWrapper =
+      (header.closest(".vertical-tabs-category") as HTMLElement | null) ||
+      wrapper;
+    const collapsed = toggleCategoryCollapseAnimated(doc, liveWrapper);
+    dispatchVtEvent(liveWrapper, "vertical-tabs:category-toggle-collapsed", {
+      categoryId: liveWrapper.dataset.categoryId || category.id,
       collapsed,
     });
     // Sync the folded-category highlight without rebuilding DOM.

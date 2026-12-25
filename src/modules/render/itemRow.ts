@@ -46,6 +46,7 @@ import {
   setDragSourceCategoryId,
 } from "../drag/itemDragState";
 import { isInternalVtDrag, VT_DRAG_MIME_TYPE } from "../drag/dropTarget";
+import { finishFloatDrag, startFloatDrag } from "../drag/floatDragCard";
 import { decideCategoryDropAction } from "../drag/categoryDropAction";
 import { isNewCategoryZonePointer } from "../drag/newCategoryDrop";
 import { getContainerVisibleItems } from "../drag/dropContainerUtils";
@@ -402,6 +403,7 @@ export function createItemElement(
     row.addEventListener("dragover", (e: DragEvent) => {
       if (!isInternalVtDrag(e.dataTransfer)) return;
       e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
       // The top strip is claimed by the quick-create-category drop zone.
       if (isNewCategoryZonePointer(doc, e.clientY)) return;
 
@@ -490,6 +492,7 @@ export function createItemElement(
   row.addEventListener("dragstart", (event: DragEvent) => {
     setDropRenderPending(doc, false);
     row.classList.add("dragging");
+    doc.getElementById(SIDEBAR_ID)?.classList.add("vt-dragging");
     const draggedId = pdf.tabId || String(pdf.itemId);
     setDraggedTabId(doc, draggedId);
     // Source category for the previews: they must know whether a hovered
@@ -528,19 +531,37 @@ export function createItemElement(
       : null;
     setDraggedRowHeight(doc, getRowHeight(gapRow ?? row));
 
-    // Collapse the source row(s) after the drag image has been generated so
-    // the original slot disappears visually, but the drag image still shows
-    // content. Multi mode fades+collapses every selected row instead.
-    const raf = doc.defaultView?.requestAnimationFrame;
+    // Spawn the opaque rounded floating card (for multi-select, the grabbed
+    // row on top with the other selected rows stacked beneath it) and replace
+    // the native ghost drag image with a transparent 1x1 surface. Then close
+    // up the original slot on the next task (a main-thread timer still runs
+    // even if Gecko's modal drag loop throttles requestAnimationFrame).
+    const stackRows = multiIds
+      ? multiIds
+          .filter((id) => id !== draggedId)
+          .map(
+            (id) =>
+              doc.querySelector(
+                `.vertical-tabs-item[data-tab-id="${CSS.escape(id)}"]`,
+              ) as HTMLElement | null,
+          )
+          .filter((r): r is HTMLElement => !!r)
+      : [];
+    startFloatDrag(doc, row, event, "item", stackRows);
+    let collapsedSource = false;
     const collapseSource = () => {
+      if (collapsedSource) return;
+      collapsedSource = true;
       if (multiIds) {
         collapseMultiDragSource(doc);
-      } else {
+      } else if (!row.classList.contains("vt-drag-float-card")) {
+        // When the original row itself became the floating card, floatDragCard
+        // already placed an exact collapsed proxy at its source slot.
         row.classList.add("vt-drag-source-collapsed");
       }
     };
-    if (raf) {
-      raf(collapseSource);
+    if (doc.defaultView?.setTimeout) {
+      doc.defaultView.setTimeout(collapseSource, 0);
     } else {
       collapseSource();
     }
@@ -569,6 +590,7 @@ export function createItemElement(
 
   row.addEventListener("dragend", () => {
     row.classList.remove("dragging");
+    doc.getElementById(SIDEBAR_ID)?.classList.remove("vt-dragging");
     setDraggedTabId(doc, null);
     setDragSourceCategoryId(doc, null);
     setDraggedRowHeight(doc, null);
@@ -585,9 +607,16 @@ export function createItemElement(
       clearAllItemDropIndicators(doc);
       clearDropPreview(doc);
     }
-    // The row DOM was frozen for the whole drag; replay whatever render was
-    // parked meanwhile (drop renders included).
-    flushDeferredRender(doc);
+    // Land the floating card into the previewed slot on a drop, or spring it
+    // back to the restored source row on cancel / Escape / drop outside.
+    const dropPending = isDropRenderPending(doc);
+    // On cancel keep the expanding return placeholder alive for the whole
+    // flight: replay deferred renders only AFTER handoff completes (a render
+    // mid-flight would rebuild fresh full-height rows and pop the slot open).
+    finishFloatDrag(doc, dropPending ? "land" : "cancel", () =>
+      flushDeferredRender(doc),
+    );
+    if (dropPending) flushDeferredRender(doc);
   });
 
   // Click to switch to this tab — unless a selection modifier is held:

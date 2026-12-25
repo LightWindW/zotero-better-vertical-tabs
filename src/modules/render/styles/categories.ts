@@ -61,7 +61,7 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
     #${SIDEBAR_ID} .vertical-tabs-category.collapsed,
     #${SIDEBAR_ID} .vertical-tabs-category.vt-category-preview,
     #${SIDEBAR_ID} .vertical-tabs-category.vt-height-animating {
-      transition: outline-color 0.3s ease, background 0.3s ease, transform 0.2s ease-out;
+      transition: outline-color 0.3s ease, background 0.3s ease, transform 0.25s var(--vt-drag-spring);
     }
 
     #${SIDEBAR_ID} .vertical-tabs-category.drag-over {
@@ -75,22 +75,28 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
        the return direction. */
     #${SIDEBAR_ID} .vertical-tabs-categories > .vt-drop-preview-shift {
       transform: translateY(var(--vt-drop-shift-y, 0px));
-      transition: transform 0.2s ease-out;
+      transition: transform 0.25s var(--vt-drag-spring) var(--vt-ripple-delay, 0ms);
+      will-change: transform;
     }
 
-    /* Green bar vertically centered in the reorder gap. Position jumps
-       instantly (no top transition, same rule as item indicators); only the
-       opacity fades. Absolute in the scroll container, so it scrolls with
-       the content. */
+    /* Faint, thin insertion line (~15% of the text color), growing from its
+       middle and gliding to each new gap. Absolute in the scroll container,
+       so it scrolls with the content. */
     #${SIDEBAR_ID} .vertical-tabs-category-gap-indicator {
       position: absolute;
       left: 8px;
       right: 8px;
-      height: 2px;
-      background: #42614D;
-      border-radius: 1px;
+      top: var(--vt-drop-indicator-top, 0px);
+      height: 1px;
+      background: rgba(120, 120, 120, 0.18);
+      background: color-mix(in srgb, var(--material-text, #222) 15%, transparent);
       opacity: 0;
-      transition: opacity 0.15s ease;
+      transform: translateY(-50%) scaleX(var(--vt-indicator-scale, 0));
+      transform-origin: 50% 50%;
+      transition:
+        top 0.18s var(--vt-drag-spring),
+        opacity 0.14s ease,
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
       pointer-events: none;
       z-index: 10;
     }
@@ -207,7 +213,7 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
          transition the white highlight snaps on/off — a visible white flash.
          Freshly rendered rows start with their final class, so renders never
          trigger this transition. */
-      transition: padding 0.2s ease-out, gap 0.2s ease-out, margin 0.2s ease-out, transform 0.2s ease-out, background 0.2s ease, box-shadow 0.2s ease;
+      transition: padding 0.2s ease-out, gap 0.2s ease-out, margin 0.2s ease-out, transform 0.25s var(--vt-drag-spring), background 0.2s ease, box-shadow 0.2s ease;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-item:hover,

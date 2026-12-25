@@ -99,7 +99,209 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
     }
 
     #${SIDEBAR_ID} .vertical-tabs-item.dragging {
-      opacity: 0.5;
+      opacity: 1;
+    }
+
+    /* Custom floating drag card (floatDragCard.ts): the ORIGINAL tab row (or
+       category header) appended to document.documentElement, replacing the
+       native semi-transparent drag image. Position/transform are set inline. */
+    .vt-drag-float-card {
+      position: fixed;
+      left: 0;
+      top: 0;
+      margin: 0;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px 4px 9px;
+      border-radius: 7px;
+      overflow: hidden;
+      pointer-events: none;
+      user-select: none;
+      cursor: grab;
+      z-index: 2147483646;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.3;
+      color: var(--material-text, #222);
+      background: var(--material-background, #fff);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.12);
+      outline: 1px solid rgba(0, 0, 0, 0.08);
+      transform-origin: 0 0;
+      will-change: transform;
+      --vt-drag-spring: linear(0, 0.008, 0.03, 0.075, 0.14, 0.22, 0.35, 0.55, 0.72, 0.86, 0.94, 0.985, 1.008, 1.012, 1.006, 1.001, 1);
+      --vt-drag-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-close,
+    .vt-drag-float-card .vertical-tabs-item-selection-overlay,
+    .vt-drag-float-card .vertical-tabs-resize-handle {
+      display: none !important;
+    }
+
+    /* The float card lives outside #SIDEBAR_ID: keep the absolute indicator
+       out of flex flow or it would insert an extra 8px flex gap between icon
+       and content (narrowing the title by ~1 character). */
+    .vt-drag-float-card .vertical-tabs-item-reader-loaded-indicator {
+      position: absolute;
+      left: 0px;
+      top: 10%;
+      width: 1.8px;
+      height: 80%;
+      pointer-events: none;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      object-fit: contain;
+    }
+
+    .vt-drag-float-card .vertical-tabs-home-btn-icon {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-content {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-title {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 13px;
+      line-height: 1.3;
+    }
+
+    .vt-drag-float-card .vertical-tabs-home-btn-title {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-extra {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-size: 11px;
+      color: var(--material-text-muted, #666);
+    }
+
+    .vt-drag-float-card .vertical-tabs-extra-separator {
+      border-bottom: 0.5px solid #DBDBDB;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-meta {
+      display: flex;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--material-text-muted, #666);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-meta-field {
+      flex: 0 0 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-pub {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .vt-drag-float-card .vertical-tabs-item-time,
+    .vt-drag-float-card .vertical-tabs-item-dot {
+      flex-shrink: 0;
+    }
+
+    /* Floating category header card: keep the header's own chevron / name /
+       count chip layout intact outside #SIDEBAR_ID. Background color itself is
+       set inline from the category's own color. */
+    .vt-drag-float-category {
+      padding: 4px 12px 4px 10px;
+      gap: 6px;
+    }
+
+    .vt-drag-float-category .vertical-tabs-chevron {
+      width: 14px;
+      height: 14px;
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #6C6C6C;
+      transition: none;
+    }
+
+    .vt-drag-float-category .vertical-tabs-chevron svg {
+      display: block;
+    }
+
+    .vt-drag-float-category .vertical-tabs-category-name {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 500;
+    }
+
+    .vt-drag-float-category .vertical-tabs-count {
+      font-size: 11px;
+      color: var(--material-text-muted, #666);
+      background: rgba(0, 0, 0, 0.06);
+      padding: 1px 6px;
+      border-radius: 10px;
+    }
+
+    .vt-drag-float-category .vt-save-success-overlay {
+      display: none !important;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      .vt-drag-float-card {
+        background: var(--material-background, #333333);
+        outline-color: rgba(255, 255, 255, 0.1);
+      }
+      .vt-drag-float-category .vertical-tabs-count {
+        background: rgba(255, 255, 255, 0.12);
+        color: #B8B8B8;
+      }
+      .vt-drag-float-card .vertical-tabs-extra-separator {
+        border-bottom-color: #555;
+      }
+      .vt-drag-float-card .vertical-tabs-item-extra,
+      .vt-drag-float-card .vertical-tabs-item-meta {
+        color: var(--material-text-muted, #aaa);
+      }
+    }
+
+    #${SIDEBAR_ID}.vt-dragging,
+    #${SIDEBAR_ID}.vt-dragging *,
+    :root.vt-drag-cursor,
+    :root.vt-drag-cursor * {
+      cursor: grab !important;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-item.vt-drag-source-collapsed {
@@ -115,28 +317,72 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
       transition: none !important;
     }
 
+    /* Cancel / invalid-drop return spacer: height is driven inline so it grows
+       smoothly back to the original row's height before handoff. */
+    #${SIDEBAR_ID} .vertical-tabs-item.vt-drag-return-slot {
+      min-height: 0 !important;
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      border-width: 0 !important;
+      background: transparent !important;
+      box-shadow: none !important;
+      outline: none !important;
+      overflow: hidden !important;
+      pointer-events: none !important;
+    }
+
+    /* Gap shift: ONLY rows below the gap shift, by exactly the baseline
+       placeholder height. Ripple is expressed as a start-delay cadence only,
+       never an extra Y offset, so the blank's size stays exact. */
     #${SIDEBAR_ID} .vertical-tabs-item.vt-drop-preview-shift {
       transform: translateY(var(--vt-drop-shift-y, 0px));
+      transition:
+        transform 0.25s var(--vt-drag-spring) var(--vt-ripple-delay, 0ms),
+        background 0.2s ease,
+        box-shadow 0.2s ease,
+        padding 0.2s ease-out,
+        gap 0.2s ease-out,
+        margin 0.2s ease-out;
       will-change: transform;
     }
 
+    /* Drop settle: the placed tab springs into its new slot after the
+       drop-triggered re-render. */
+    #${SIDEBAR_ID} .vt-drop-settle {
+      animation: vt-drop-settle 0.25s var(--vt-drag-spring) both;
+    }
+
+    @keyframes vt-drop-settle {
+      from {
+        transform: translateY(-6px) scale(0.96);
+      }
+      to {
+        transform: translateY(0) scale(1);
+      }
+    }
+
     /* Drag reorder insertion indicators
-       Pseudo-elements are always present so we can fade opacity in/out.
-       Position is set immediately (no transition) to avoid the bar sliding
-       from the item edge to the gap center. */
+       Original positioning: pseudo-elements on the non-shifting row above
+       the gap (or container for top gap). Position updates immediately
+       (no top transition); only opacity fades and scaleX grows from middle. */
     #${SIDEBAR_ID} .vertical-tabs-item::before,
     #${SIDEBAR_ID} .vertical-tabs-item::after {
       content: "";
       position: absolute;
       left: 8px;
       right: 8px;
-      height: 2px;
-      background: #42614D;
-      border-radius: 1px;
+      height: 1px;
+      background: rgba(120, 120, 120, 0.18);
+      background: color-mix(in srgb, var(--material-text, #222) 15%, transparent);
+      border-radius: 0.5px;
       z-index: 10;
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.15s ease;
+      transform: scaleX(0);
+      transform-origin: 50% 50%;
+      transition:
+        opacity 0.15s ease,
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
     #${SIDEBAR_ID} .vertical-tabs-item::before {
@@ -150,6 +396,7 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
     #${SIDEBAR_ID} .vertical-tabs-item.drop-before::before,
     #${SIDEBAR_ID} .vertical-tabs-item.drop-after::after {
       opacity: 1;
+      transform: scaleX(1);
     }
 
     /* Close button: appears on hover, gradient right edge */

@@ -143,4 +143,23 @@ export const overlaysStyles = `      #${SIDEBAR_ID} .vertical-tabs-item-reader-l
         background: rgba(74, 158, 110, 0.18);
         color: #6fbf8f;
       }
+    }
+
+    /* Reduced motion: keep only the drop-hint line, no ripple/lift/settle. */
+    @media (prefers-reduced-motion: reduce) {
+      #${SIDEBAR_ID} .vertical-tabs-item.vt-drop-preview-shift,
+      #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-drop-preview-shift,
+      #${SIDEBAR_ID} .vertical-tabs-categories > .vt-drop-preview-shift {
+        transition: none;
+      }
+      #${SIDEBAR_ID} .vertical-tabs-item.vt-drop-preview-shift,
+      #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-drop-preview-shift {
+        transform: translateY(var(--vt-drop-shift-y, 0px));
+      }
+      .vt-drag-float-card {
+        transition: none !important;
+      }
+      #${SIDEBAR_ID} .vt-drop-settle {
+        animation: none;
+      }
     }`;

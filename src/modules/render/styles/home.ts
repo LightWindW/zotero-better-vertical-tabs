@@ -73,6 +73,7 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
 
     #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-drop-preview-shift {
       transform: translateY(var(--vt-drop-shift-y, 0px));
+      transition: transform 0.25s var(--vt-drag-spring) var(--vt-ripple-delay, 0ms);
       will-change: transform;
     }
 
@@ -109,17 +110,23 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       display: block;
     }
 
-    /* Green insertion bar for library-tab reorder / drop preview. */
+    /* Faint, thin insertion line for library-tab reorder / drop preview. */
     #${SIDEBAR_ID} .vertical-tabs-library-drop-indicator {
       position: absolute;
       left: 8px;
       right: 8px;
-      height: 2px;
-      background: #42614D;
-      border-radius: 1px;
+      height: 1px;
+      background: rgba(120, 120, 120, 0.18);
+      background: color-mix(in srgb, var(--material-text, #222) 15%, transparent);
+      opacity: 0;
+      border-radius: 0.5px;
       z-index: 10;
       pointer-events: none;
-      transform: translateY(-50%);
+      transform: translateY(-50%) scaleX(var(--vt-indicator-scale, 0));
+      transform-origin: 50% 50%;
+      transition:
+        opacity 0.15s ease,
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
     #${SIDEBAR_ID} .vertical-tabs-home-btn {
@@ -141,7 +148,7 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       /* Same cross-fade as tab rows: switching between a reader tab and the
          library moves .active between the row and this button. margin
          transitions too, for smooth strip <-> expanded switches. */
-      transition: padding 0.2s ease-out, gap 0.2s ease-out, margin 0.2s ease-out, background 0.2s ease, box-shadow 0.2s ease;
+      transition: padding 0.2s ease-out, gap 0.2s ease-out, margin 0.2s ease-out, transform 0.25s var(--vt-drag-spring), background 0.2s ease, box-shadow 0.2s ease;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-home-btn:hover {
@@ -283,19 +290,24 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       left: 8px;
       right: 8px;
       top: var(--vt-drop-indicator-top-offset, 50%);
-      transform: translateY(-50%);
-      height: 2px;
-      background: #42614D;
-      border-radius: 1px;
+      transform: translateY(-50%) scaleX(0);
+      transform-origin: 50% 50%;
+      height: 1px;
+      background: rgba(120, 120, 120, 0.18);
+      background: color-mix(in srgb, var(--material-text, #222) 15%, transparent);
+      border-radius: 0.5px;
       z-index: 10;
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.15s ease;
+      transition:
+        opacity 0.15s ease,
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
     #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-preview-empty::before,
     #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-preview-top-gap::before {
       opacity: 1;
+      transform: translateY(-50%) scaleX(1);
     }
 
     #${SIDEBAR_ID} .vertical-tabs-items.vt-drop-preview-top-gap {
@@ -308,18 +320,23 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       left: 8px;
       right: 8px;
       top: var(--vt-drop-indicator-top-offset, 50%);
-      transform: translateY(-50%);
-      height: 2px;
-      background: #42614D;
-      border-radius: 1px;
+      transform: translateY(-50%) scaleX(0);
+      transform-origin: 50% 50%;
+      height: 1px;
+      background: rgba(120, 120, 120, 0.18);
+      background: color-mix(in srgb, var(--material-text, #222) 15%, transparent);
+      border-radius: 0.5px;
       z-index: 10;
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.15s ease;
+      transition:
+        opacity 0.15s ease,
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
     #${SIDEBAR_ID} .vertical-tabs-items.vt-drop-preview-top-gap::before {
       opacity: 1;
+      transform: translateY(-50%) scaleX(1);
     }
 
     /* Collapsed (floating, not expanded): icon-only layout */
