@@ -92,26 +92,27 @@ export function toggleCategoryCollapseAnimated(
 ): boolean {
   const targetCollapsed = !wrapper.classList.contains("collapsed");
 
-  // Cancel any in-progress animation first (clearing stale inline height and
-  // padding so measurements reflect the true current interpolated box).
-  cancelCategoryCollapseAnimation(wrapper, { reset: true });
-
   const items = getItemsContainer(wrapper);
   if (!items) {
+    cancelCategoryCollapseAnimation(wrapper, { reset: true });
     wrapper.classList.toggle("collapsed", targetCollapsed);
     return targetCollapsed;
   }
   const win = getWindow(doc);
 
-  // Measure start geometry INCLUDING vertical padding: `.vertical-tabs-items`
-  // has `padding: 2px 0` (4px) which `.collapsed` zeroes out without a
-  // transition. If padding is not pinned too, removing `.collapsed` on an
-  // empty category jumps border-box height 0 -> 4px before reflow, leaving
-  // nothing for the height transition to animate (the 4px snap).
+  // Interrupting a running expand/collapse: read the LIVE interpolated
+  // geometry BEFORE touching `transition`. Setting `transition: none` first
+  // cancels an active CSS transition by snapping computed style to its end
+  // value (e.g. full expanded height), which is what caused the jump.
+  // Once measured, freezing transitions + pinning these exact values keeps
+  // layout visually stationary at the interruption point.
   const cs = win?.getComputedStyle(items);
   const startHeight = items.getBoundingClientRect().height;
   const startPt = parsePx(cs?.getPropertyValue("padding-top"));
   const startPb = parsePx(cs?.getPropertyValue("padding-bottom"));
+
+  items.style.setProperty("transition", "none", "important");
+  cancelCategoryCollapseAnimation(wrapper);
 
   items.style.boxSizing = "border-box";
   items.style.height = `${startHeight}px`;

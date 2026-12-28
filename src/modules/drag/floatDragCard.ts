@@ -52,6 +52,7 @@ import {
 } from "../render/categoryCollapse";
 import { syncItemCloseButtonColor } from "../render/categoryTheme";
 import { applyInitialSourceSlotPreview } from "./dropPreview";
+import { takeMultiCancelTargets } from "./itemDragState";
 import {
   CATEGORY_ITEMS_FOLD_MS,
   noteExpandedCategoryDragFlow,
@@ -91,6 +92,8 @@ export const MAX_STACK_CARDS = 3;
 /** Tight offsets per deeper layer so stacked cards just peek out underneath. */
 export const STACK_OFFSET_X_PX = 3;
 export const STACK_OFFSET_Y_PX = 5;
+/** Origin-to-stack gather time for deeper cards on drag start (ms). */
+const STACK_GATHER_MS = 220;
 /** Release flight position ease-out duration (ms). */
 export const FLOAT_FLIGHT_EASE_OUT_MS = 280;
 /** Duration of the drag-start items skirt fold-up for expanded categories. */
@@ -107,6 +110,8 @@ export const HIDDEN_ROW_ATTR = "data-vt-card-hidden";
 const HANDOFF_SAFETY_MS = 1600;
 /** Global cursor marker on <html>: requests the grab-hand cursor everywhere. */
 export const FLOAT_CURSOR_CLASS = "vt-drag-cursor";
+/** One-shot callbacks waiting for the active flight/handoff to finish. */
+const AFTER_FLOAT_DRAG_KEY = "__vtAfterFloatDragCallbacks";
 /** Sibling bottom reservation used by scroll-free library drop previews. */
 const LIBRARY_DROP_SPACER_CLASS = "vt-library-drop-spacer";
 /** Overflow override applied to the library list in scroll-free preview mode. */
@@ -679,6 +684,46 @@ export function isFloatDragActive(doc: Document): boolean {
   return !!getState(doc);
 }
 
+/**
+ * Run `fn` once the active floating-card flight and DOM handoff have fully
+ * completed (i.e. after the dragged row/card has arrived at its destination).
+ * With no active float drag it runs immediately: callers are in a post-render
+ * pass with nothing to wait for.
+ */
+export function runAfterFloatDrag(doc: Document, fn: () => void): void {
+  if (!isFloatDragActive(doc)) {
+    try {
+      fn();
+    } catch {
+      // Ignore callback errors.
+    }
+    return;
+  }
+  let callbacks = (doc as any)[AFTER_FLOAT_DRAG_KEY] as
+    | Array<() => void>
+    | undefined;
+  if (!callbacks) {
+    callbacks = [];
+    (doc as any)[AFTER_FLOAT_DRAG_KEY] = callbacks;
+  }
+  callbacks.push(fn);
+}
+
+function flushAfterFloatDrag(doc: Document): void {
+  const callbacks = (doc as any)[AFTER_FLOAT_DRAG_KEY] as
+    | Array<() => void>
+    | undefined;
+  if (!callbacks?.length) return;
+  delete (doc as any)[AFTER_FLOAT_DRAG_KEY];
+  for (const fn of callbacks) {
+    try {
+      fn();
+    } catch {
+      // Ignore callback errors; cleanup is already done.
+    }
+  }
+}
+
 function createXhtmlEl<K extends "div" | "canvas">(
   doc: Document,
   tag: K,
@@ -906,6 +951,9 @@ function prepareOriginalRowCard(
     proxy.setAttribute(SOURCE_PROXY_ATTR, "1");
     const tabId = sourceRow.dataset.tabId;
     if (tabId) proxy.dataset.tabId = tabId;
+    // Remember the real row's border-box height so multi-tab cancel can
+    // compute the proxy's final slot during its height-restore measurement.
+    proxy.dataset.vtSourceHeight = String(rect.height);
     sourceParent.insertBefore(proxy, sourceRow);
   }
 
@@ -1529,13 +1577,16 @@ export function startFloatDrag(
       );
     }
 
-    // Deeper decorative stack cards (up to 2) — purely visual, never swapped in.
-    const maxLayers = computeStackCardCount(1 + stackSourceRows.length);
+    // Deeper decorative stack cards — purely visual, never swapped in. The
+    // first MAX_STACK_CARDS are visible during the drag; every remaining
+    // selected tab gets a hidden "flight-only" clone so that, on release, it
+    // also travels from the release position to its target slot (otherwise
+    // the 4th+ rows would pop in at the destination after a drop).
     const sources = [
       sourceRow,
       ...stackSourceRows.filter((r) => r && r !== sourceRow),
     ];
-    for (let layer = 1; layer < maxLayers && layer < sources.length; layer++) {
+    for (let layer = 1; layer < sources.length; layer++) {
       const src = sources[layer];
       const r = src.getBoundingClientRect();
       if (r.width < 4 || r.height < 4) continue;
@@ -1557,6 +1608,11 @@ export function startFloatDrag(
       card.style.transition = "none";
       card.style.opacity = "1";
       card.style.transform = `translate3d(${round2(r.left)}px, ${round2(r.top)}px, 0) scale(1)`;
+      if (layer >= MAX_STACK_CARDS) {
+        // Hidden behind the visible stack for the whole drag; shown only
+        // when the release flight starts.
+        card.style.visibility = "hidden";
+      }
       (doc.documentElement || doc.body)?.appendChild(card);
       const layerCard: FloatCardLayer = {
         el: card,
@@ -1588,7 +1644,10 @@ export function startFloatDrag(
         layerSourceBg,
         layerCard.surface.backgroundColor,
       );
-      applyCardSurfaceAlpha(layerCard, 0);
+      // Deeper selected cards sit at their original slots on frame 0 while
+      // the real rows vanish; keep their card surface solid immediately so
+      // they don't flicker transparent before the first rAF tick.
+      applyCardSurfaceAlpha(layerCard, 1);
       cards.push(layerCard);
     }
   }
@@ -1617,7 +1676,11 @@ export function startFloatDrag(
     timers: [],
     rafId: null,
     lastTickMs: nowMs,
-    startedAtMs: nowMs,
+    // Lazily seeded on the FIRST rAF tick: Gecko can block/throttle the first
+    // frame while a native drag initializes, and measuring the entrance/gather
+    // animation against dragstart time would finish it before frame 0 paints
+    // (making the extra cards jump straight to the cursor).
+    startedAtMs: 0,
     targets: [],
     debug:
       win && (win as any).__VT_DRAG_DEBUG__ === true
@@ -1743,6 +1806,7 @@ export function startFloatDrag(
       if (state.finishing || (doc as any)[STATE_KEY] !== state) return;
       const now = ts ?? win.performance?.now() ?? Date.now();
       state.lastTickMs = now;
+      if (state.startedAtMs <= 0) state.startedAtMs = now;
       const elapsed = Math.max(0, now - state.startedAtMs);
       if (state.debug) {
         if (state.debug.lastRafMs > 0) {
@@ -1770,12 +1834,31 @@ export function startFloatDrag(
       );
       for (const c of state.cards) {
         if (!c.el.isConnected) continue;
-        const target = computeStackedCardPose(basePose, c.layer);
-        c.posX = target.x;
-        c.posY = target.y;
+        // Extra flight-only layers share the deepest visible stack pose so
+        // they stay hidden behind it during the drag and start their release
+        // flight from the release position.
+        const poseLayer = Math.min(c.layer, MAX_STACK_CARDS - 1);
+        const target = computeStackedCardPose(basePose, poseLayer);
+        let x = target.x;
+        let y = target.y;
+        // Deeper selected rows visibly travel from their original slots into
+        // the pointer stack instead of remaining/fading at the origin. Each
+        // deeper layer starts slightly later so they fan in selection order.
+        if (c.layer > 0) {
+          const delay = Math.min(90, (c.layer - 1) * 30);
+          const gather = easeOutCubic(
+            Math.min(1, Math.max(0, elapsed - delay) / STACK_GATHER_MS),
+          );
+          if (gather < 1) {
+            x = c.sourceRect.left + (target.x - c.sourceRect.left) * gather;
+            y = c.sourceRect.top + (target.y - c.sourceRect.top) * gather;
+          }
+        }
+        c.posX = x;
+        c.posY = y;
         c.posScale = target.scale;
-        c.el.style.transform = target.transform;
-        applyCardSurfaceAlpha(c, surfaceAlpha);
+        c.el.style.transform = `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(target.scale)})`;
+        applyCardSurfaceAlpha(c, c.layer > 0 ? 1 : surfaceAlpha);
         if (c.categorySkirt) {
           stepCategorySkirt(c, now, surfaceAlpha);
         }
@@ -2887,8 +2970,16 @@ export function finishFloatDrag(
   // Cancel return: pin an IMMUTABLE final-height slot + precompensate sibling
   // rows (zero visual jump, zero moving target, no 90ms correction timer).
   if (state.kind === "item" && outcome === "cancel") {
+    const multiTargets = takeMultiCancelTargets(doc);
     for (const c of state.cards) {
       if (c.isOriginalNode) pinStaticReturnSlot(doc, c, state);
+      // Multi-tab cancel: EVERY selected row restores its height placeholder at
+      // release and every card (grabbed row + clones, including the 4th+ hidden
+      // flight layers) flies back to its own final original slot. The rects
+      // were captured before the restore animation started; without them the
+      // collapsed rows all share the same top and cards would land wrong.
+      const pinned = multiTargets?.[c.tabId];
+      if (pinned) c.staticTargetRect = { left: pinned.left, top: pinned.top };
     }
   }
   // Library land AND cancel both pin a stationary blank placeholder on the
@@ -2951,6 +3042,10 @@ export function finishFloatDrag(
         // Ignore callback errors; cleanup is already done.
       }
     }
+    // Deferred post-flight work (e.g. folding a collapsed category only
+    // AFTER the dropped tab has landed inside it). Runs with the float state
+    // cleared so callers see the settled DOM.
+    flushAfterFloatDrag(doc);
   };
 
   function isInSidebar(d: Document, el: HTMLElement, kind: FloatKind): boolean {
@@ -3209,6 +3304,11 @@ export function finishFloatDrag(
       card.style.pointerEvents = "none";
       card.style.transition = "none";
       card.style.opacity = "1";
+      if (c.layer >= MAX_STACK_CARDS) {
+        // Reveal hidden flight-only layers at the release position so every
+        // selected tab (including the 4th+) visibly flies to its target.
+        card.style.visibility = "visible";
+      }
       c.posScale = 1;
       card.style.transform = `translate3d(${round2(c.posX)}px, ${round2(c.posY)}px, 0) scale(1)`;
       c.flightStarted = true;
@@ -3345,6 +3445,7 @@ export function finishFloatDrag(
 /** Immediate teardown (init / destroy / plugin disable). */
 export function removeFloatDragImmediate(doc: Document): void {
   setCategoryHandoffRenderHold(doc, false);
+  delete (doc as any)[AFTER_FLOAT_DRAG_KEY];
   const state = getState(doc);
   clearLineCollapseExits(doc);
   doc.documentElement?.classList.remove(FLOAT_CURSOR_CLASS);

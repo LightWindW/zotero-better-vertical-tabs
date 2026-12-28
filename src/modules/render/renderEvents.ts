@@ -25,8 +25,13 @@ import {
 } from "./categoryHighlight";
 import {
   COLLAPSE_ANIMATION_MS,
+  cancelCategoryCollapseAnimation,
   toggleCategoryCollapseAnimated,
 } from "./categoryCollapse";
+import {
+  isFloatDragActive,
+  runAfterFloatDrag,
+} from "../drag/floatDragCard";
 import { clearDropPreview } from "../drag/dropPreview";
 import {
   consumeDropOutlineFade,
@@ -83,8 +88,97 @@ function getSearchQuery(doc: Document): string {
   return ((doc as any)[SEARCH_QUERY_KEY] as string | undefined) ?? "";
 }
 
+const DEFERRED_COLLAPSE_ID_KEY = "__vtDeferredCollapseCategoryId";
+
 function setSearchQuery(doc: Document, query: string): void {
   (doc as any)[SEARCH_QUERY_KEY] = query;
+}
+
+/**
+ * Drop into a collapsed (preview-expanded) category left the category open so
+ * the dragged tab can fly into its slot. Make a freshly rendered wrapper look
+ * the same — expanded, highlight hidden — without starting a height
+ * transition. The persisted data stays collapsed; the real fold runs later.
+ */
+function expandCategoryForDropFlight(wrapper: HTMLElement): void {
+  const items = wrapper.querySelector(
+    ":scope > .vertical-tabs-items",
+  ) as HTMLElement | null;
+  if (items) {
+    // Freeze height transitions BEFORE touching classes/height, so CSS's
+    // base `height 0.45s` transition never animates from the collapsed 0px
+    // state and leaves the box caught short of its full content height.
+    items.style.setProperty("transition", "none", "important");
+  }
+  cancelCategoryCollapseAnimation(wrapper, { reset: true });
+  if (items) {
+    items.style.removeProperty("height");
+    items.style.removeProperty("padding-top");
+    items.style.removeProperty("padding-bottom");
+  }
+  wrapper.classList.remove("collapsed", "vt-category-preview");
+  wrapper.classList.remove(HIGHLIGHT_CLASS);
+  if (items) {
+    void items.offsetHeight;
+    // Measure the natural expanded border-box height with transitions off,
+    // then pin it explicitly (with transitions still frozen) for the whole
+    // landing flight so every row — including the last one — is visible.
+    let naturalHeight = items.getBoundingClientRect().height;
+    const view = items.ownerDocument?.defaultView;
+    const cs = view?.getComputedStyle(items);
+    const padTop = parseFloat(cs?.paddingTop || "") || 0;
+    const padBottom = parseFloat(cs?.paddingBottom || "") || 0;
+    let rowsSum = padTop + padBottom;
+    const rows = Array.from(
+      items.querySelectorAll(".vertical-tabs-item"),
+    ) as HTMLElement[];
+    for (const row of rows) {
+      const rcs = view?.getComputedStyle(row);
+      const mt = parseFloat(rcs?.marginTop || "") || 0;
+      const mb = parseFloat(rcs?.marginBottom || "") || 0;
+      rowsSum += row.getBoundingClientRect().height + mt + mb;
+    }
+    naturalHeight = Math.max(naturalHeight, rowsSum);
+    items.style.boxSizing = "border-box";
+    items.style.height = `${Math.ceil(naturalHeight)}px`;
+  }
+  void wrapper.offsetHeight;
+}
+
+/**
+ * Keep the collapsed category open while the dropped tab's floating card is
+ * still flying to its slot, then play the normal collapse animation after the
+ * handoff has completed (on arrival), restoring the folded highlight.
+ */
+function collapseCategoryAfterDropFlight(
+  doc: Document,
+  categoryId: string,
+): void {
+  (doc as any)[DEFERRED_COLLAPSE_ID_KEY] = categoryId;
+  runAfterFloatDrag(doc, () => {
+    if ((doc as any)[DEFERRED_COLLAPSE_ID_KEY] !== categoryId) return;
+    delete (doc as any)[DEFERRED_COLLAPSE_ID_KEY];
+    const container = getCategoriesContainer(doc);
+    const wrapper = container?.querySelector(
+      `.vertical-tabs-category[data-category-id="${CSS.escape(categoryId)}"]`,
+    ) as HTMLElement | null;
+    if (!wrapper || wrapper.classList.contains("collapsed")) return;
+    const items = wrapper.querySelector(
+      ":scope > .vertical-tabs-items",
+    ) as HTMLElement | null;
+    if (items) {
+      // Release the pinned flight height/transition-freeze before measuring
+      // inside toggleCategoryCollapseAnimated so the fold starts from the
+      // full expanded height and transitions smoothly to 0.
+      items.style.removeProperty("transition");
+      items.style.removeProperty("height");
+      void items.offsetHeight;
+    }
+    toggleCategoryCollapseAnimated(doc, wrapper);
+    doc.defaultView?.setTimeout(() => {
+      if (wrapper.isConnected) updateActiveCategoryHighlight(doc);
+    }, COLLAPSE_ANIMATION_MS);
+  });
 }
 
 /** The DOM assembler passed in by uiRenderer.ts. */
@@ -172,28 +266,52 @@ export function startRenderEvents(
           `.vertical-tabs-category[data-category-id="${CSS.escape(smoothCollapseId)}"]`,
         ) as HTMLElement | null;
         if (target) {
-          // The drop landed in a collapsed (preview-expanded) category.
-          // Recreate the expanded state the user was looking at — chevron at
-          // 90deg, items at natural height — and commit it with a reflow, then
-          // play the standard collapse animation instead of snapping shut.
-          // Everything runs synchronously before the next paint, so no
-          // intermediate expanded frame is ever shown; the persisted
-          // collapsed state stays untouched.
-          target.classList.remove("collapsed");
-          // The folded-header highlight bar should stay hidden while the
-          // category is (temporarily) expanded: remove it before the first
-          // paint and bring it back — fading in — once the collapse
-          // animation completes. updateActiveCategoryHighlight recomputes
-          // from the live DOM, so it stays correct if the user re-expands
-          // or another render happens in between.
-          target.classList.remove(HIGHLIGHT_CLASS);
-          doc.defaultView?.setTimeout(() => {
-            if (target.isConnected) updateActiveCategoryHighlight(doc);
-          }, COLLAPSE_ANIMATION_MS);
-          void target.offsetHeight;
-          toggleCategoryCollapseAnimated(doc, target);
+          if (isFloatDragActive(doc)) {
+            // The dropped tab is still flying into its slot inside this
+            // preview-expanded category. Keep the category open until the
+            // floating card has landed, then fold it — collapsing on release
+            // would close the slot before the tab arrives.
+            expandCategoryForDropFlight(target);
+            collapseCategoryAfterDropFlight(doc, smoothCollapseId);
+          } else {
+            // The drop landed in a collapsed (preview-expanded) category.
+            // Recreate the expanded state the user was looking at — chevron at
+            // 90deg, items at natural height — and commit it with a reflow, then
+            // play the standard collapse animation instead of snapping shut.
+            // Everything runs synchronously before the next paint, so no
+            // intermediate expanded frame is ever shown; the persisted
+            // collapsed state stays untouched.
+            target.classList.remove("collapsed");
+            // The folded-header highlight bar should stay hidden while the
+            // category is (temporarily) expanded: remove it before the first
+            // paint and bring it back — fading in — once the collapse
+            // animation completes. updateActiveCategoryHighlight recomputes
+            // from the live DOM, so it stays correct if the user re-expands
+            // or another render happens in between.
+            target.classList.remove(HIGHLIGHT_CLASS);
+            doc.defaultView?.setTimeout(() => {
+              if (target.isConnected) updateActiveCategoryHighlight(doc);
+            }, COLLAPSE_ANIMATION_MS);
+            void target.offsetHeight;
+            toggleCategoryCollapseAnimated(doc, target);
+          }
         }
       }
+    }
+
+    // A second render during the same landing flight (another data event
+    // coalesced into a new frame) rebuilds the wrapper from persisted data in
+    // its collapsed state. Re-apply the temporary expanded visual so the
+    // category stays open until the flight finishes and the deferred collapse
+    // can run on arrival.
+    const deferredCollapseId = (doc as any)[DEFERRED_COLLAPSE_ID_KEY] as
+      | string
+      | undefined;
+    if (deferredCollapseId && isFloatDragActive(doc)) {
+      const deferred = container.querySelector(
+        `.vertical-tabs-category[data-category-id="${CSS.escape(deferredCollapseId)}"]`,
+      ) as HTMLElement | null;
+      if (deferred) expandCategoryForDropFlight(deferred);
     }
 
     // Post-render signal for listeners that must inspect the fresh DOM

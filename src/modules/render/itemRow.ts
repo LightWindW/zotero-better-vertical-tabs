@@ -135,8 +135,10 @@ export function isDropRenderPending(doc: Document): boolean {
 
 /**
  * Remember that a drop landed in a collapsed (but preview-expanded) category.
- * The next drop-triggered re-render consumes the id and plays the standard
- * collapse animation instead of snapping shut.
+ * The next drop-triggered re-render consumes the id, keeps the fresh category
+ * open while the dropped tab's floating card flies into it, and only plays the
+ * standard collapse animation once that flight has landed (instead of
+ * snapping shut on release).
  */
 export function markSmoothCollapseAfterDrop(
   doc: Document,
@@ -561,7 +563,14 @@ export function createItemElement(
         row.classList.add("vt-drag-source-collapsed");
       }
     };
-    if (doc.defaultView?.setTimeout) {
+    if (multiIds) {
+      // Multi drag: all selected rows leave the layout IMMEDIATELY while the
+      // clones sit exactly at their source slots and gather to the cursor.
+      // Doing this in the dragstart task (instead of setTimeout 0) guarantees
+      // no origin rows linger / fade behind the moving cards.
+      collapseMultiDragSource(doc);
+      collapsedSource = true;
+    } else if (doc.defaultView?.setTimeout) {
       doc.defaultView.setTimeout(collapseSource, 0);
     } else {
       collapseSource();

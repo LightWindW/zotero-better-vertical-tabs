@@ -11,6 +11,36 @@
 const DRAGGED_TAB_ID_KEY = "__vtDraggedTabId";
 const DRAGGED_ROW_HEIGHT_KEY = "__vtDraggedRowHeight";
 const DRAG_SOURCE_CATEGORY_KEY = "__vtDragSourceCategoryId";
+const MULTI_CANCEL_TARGETS_KEY = "__vtMultiCancelTargets";
+
+export interface MultiCancelTarget {
+  left: number;
+  top: number;
+}
+
+/**
+ * Final layout rects (one per selected tabId, including the grabbed row's
+ * proxy) captured by endMultiDrag on a multi-tab cancel BEFORE the rows' height
+ * restore animation starts. finishFloatDrag pins each returning card to these
+ * immutable rects so every card flies to its own true original slot (not to
+ * the collapsed, height-0 slots where all rows share the same top).
+ */
+export function setMultiCancelTargets(
+  doc: Document,
+  targets: Record<string, MultiCancelTarget>,
+): void {
+  (doc as any)[MULTI_CANCEL_TARGETS_KEY] = targets;
+}
+
+export function takeMultiCancelTargets(
+  doc: Document,
+): Record<string, MultiCancelTarget> | null {
+  const targets = (doc as any)[MULTI_CANCEL_TARGETS_KEY] as
+    | Record<string, MultiCancelTarget>
+    | undefined;
+  delete (doc as any)[MULTI_CANCEL_TARGETS_KEY];
+  return targets || null;
+}
 
 export function setDraggedTabId(doc: Document, tabId: string | null): void {
   (doc as any)[DRAGGED_TAB_ID_KEY] = tabId;

@@ -285,6 +285,12 @@ export function handleItemDrop(doc: Document, options: ItemDropOptions): void {
       insertBeforeTabId: options.multiInsertBeforeTabId,
       releaseTabIds: multiIds,
     });
+    if (options.smoothCollapseWrapper !== undefined) {
+      options.hooks.markSmoothCollapseAfterDrop(
+        doc,
+        options.smoothCollapseWrapper,
+      );
+    }
     options.hooks.setDropRenderPending(doc, true);
     return;
   }

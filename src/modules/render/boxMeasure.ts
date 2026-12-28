@@ -1,12 +1,14 @@
 /**
  * Box-model-safe geometry measurement for row height animations.
  *
- * VT rows are content-box (the items container needed an explicit border-box
- * rule), so an inline `height` targets the CONTENT box while
- * getBoundingClientRect() returns the TOTAL height (content + padding).
- * Pinning or targeting a row height with the raw rect value would start or
- * end the animation off by the vertical padding amount, so every pin/target
- * must go through this helper.
+ * getBoundingClientRect() always returns the TOTAL border-box height, while
+ * an inline `height` targets the content box for content-box rows and the
+ * border box for border-box rows. `content` is therefore the exact value to
+ * write into inline `height`, and `padTop` / `padBottom` are ALWAYS the row's
+ * natural padding so callers that zero padding during a collapse can restore
+ * the real values instead of leaving padding at 0 (removing a 0px inline
+ * padding later would re-run the CSS padding transition and make the row
+ * briefly shrink/grow).
  */
 
 export interface RowGeometry {
@@ -39,11 +41,11 @@ export function measureRowGeometry(
   }
   const marginTop = parseFloat(cs.marginTop) || 0;
   const marginBottom = parseFloat(cs.marginBottom) || 0;
-  if (cs.boxSizing === "border-box") {
-    return { content: total, padTop: 0, padBottom: 0, marginTop, marginBottom };
-  }
   const padTop = parseFloat(cs.paddingTop) || 0;
   const padBottom = parseFloat(cs.paddingBottom) || 0;
+  if (cs.boxSizing === "border-box") {
+    return { content: total, padTop, padBottom, marginTop, marginBottom };
+  }
   return {
     content: Math.max(0, total - padTop - padBottom),
     padTop,
