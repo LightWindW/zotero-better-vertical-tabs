@@ -67,8 +67,31 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       max-height: 45vh;
       overflow-y: auto;
       overflow-x: hidden;
+      /* Preview geometry changes must never make the browser re-anchor scroll
+         and shift the existing library rows. */
+      overflow-anchor: none;
       /* Grows by one row while previewing a drop below the last library tab. */
       transition: padding-bottom 0.2s ease-out;
+    }
+
+    /* Scroll-free preview for lists that are NOT scrollable at rest: the drop
+       placeholder is reserved by the sibling spacer below, so the list itself
+       must never turn into a scroll port (scrollbar appearing + Gecko's
+       drag-autoscroll was shifting the upper library rows up). */
+    #${SIDEBAR_ID} .vertical-tabs-library-tabs.vt-library-scroll-free {
+      overflow: visible;
+    }
+
+    /* Sibling bottom reservation used instead of list padding while dragging.
+       It lives outside the scroll container, so growing/shrinking it moves the
+       elements below the library section without touching the list's
+       scrollHeight or scroll position. */
+    #${SIDEBAR_ID} .vt-library-drop-spacer {
+      flex: 0 0 auto;
+      height: 0;
+      pointer-events: none;
+      overflow: hidden;
+      transition: height 0.2s ease-out;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-drop-preview-shift {
@@ -91,6 +114,72 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       opacity: 0 !important;
       pointer-events: none !important;
       transition: none !important;
+    }
+
+    /* Smoothly collapse a closed library-tab row so every element below the
+       library section glides upward instead of jumping by one row. */
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-library-row-closing {
+      min-height: 0 !important;
+      overflow: hidden !important;
+      pointer-events: none !important;
+      transition:
+        height 0.22s ease-out,
+        margin-top 0.22s ease-out,
+        margin-bottom 0.22s ease-out,
+        padding-top 0.22s ease-out,
+        padding-bottom 0.22s ease-out,
+        opacity 0.18s ease-out !important;
+    }
+
+    /* Newly opened library-tab rows expand from zero height (and fade in) so
+       the whole library section grows smoothly and the elements below glide
+       down instead of jumping by one row. */
+    @keyframes vt-library-row-enter {
+      from {
+        height: 0px;
+        margin-top: 0px;
+        margin-bottom: 0px;
+        padding-top: 0px;
+        padding-bottom: 0px;
+        opacity: 0;
+      }
+      to {
+        height: 36px;
+        margin-top: 4px;
+        margin-bottom: 4px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        opacity: 1;
+      }
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-library-row-entering {
+      overflow: hidden !important;
+      animation: vt-library-row-enter 0.24s ease-out both;
+    }
+
+    /* When a drop preview gap already reserved the new row's full height,
+       only fade the row in so total section height stays constant. */
+    @keyframes vt-library-row-fade-in {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-library-row-entering-fade {
+      animation: vt-library-row-fade-in 0.26s ease-out both;
+    }
+
+    /* Return / landing slot spacer for library rows (height is driven inline). */
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-drag-return-slot {
+      min-height: 0 !important;
+      padding-top: 0 !important;
+      padding-bottom: 0 !important;
+      border-width: 0 !important;
+      background: transparent !important;
+      box-shadow: none !important;
+      outline: none !important;
+      overflow: hidden !important;
+      pointer-events: none !important;
     }
 
     /* Blank placeholder shown when the window has no library tab at all,
@@ -120,7 +209,9 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       background: color-mix(in srgb, var(--material-text, #222) 15%, transparent);
       opacity: 0;
       border-radius: 0.5px;
-      z-index: 10;
+      /* Paint the insertion line UNDER the remaining library rows so it never
+         covers a row when sweeping between slots. */
+      z-index: 0;
       pointer-events: none;
       transform: translateY(-50%) scaleX(var(--vt-indicator-scale, 0));
       transform-origin: 50% 50%;
@@ -140,11 +231,18 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       height: 36px;
       margin: 4px;
       padding: 4px 12px 4px 9px;
+      /* Rows are fixed-height items: bottom-padding placeholders / the
+         list's max-height scrollport must never compress or push them. */
+      flex: 0 0 auto;
       cursor: default;
       gap: 8px;
       position: relative;
+      z-index: 1;
       border-radius: 5px;
       box-sizing: border-box;
+      /* Default (non-highlighted) row fill — same default color as plain
+         float cards / close-button gradients (#F2F2F2 light, #303030 dark). */
+      background: #F2F2F2;
       /* Same cross-fade as tab rows: switching between a reader tab and the
          library moves .active between the row and this button. margin
          transitions too, for smooth strip <-> expanded switches. */

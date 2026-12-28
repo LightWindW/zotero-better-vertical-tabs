@@ -107,6 +107,10 @@ export const HIDDEN_ROW_ATTR = "data-vt-card-hidden";
 const HANDOFF_SAFETY_MS = 1600;
 /** Global cursor marker on <html>: requests the grab-hand cursor everywhere. */
 export const FLOAT_CURSOR_CLASS = "vt-drag-cursor";
+/** Sibling bottom reservation used by scroll-free library drop previews. */
+const LIBRARY_DROP_SPACER_CLASS = "vt-library-drop-spacer";
+/** Overflow override applied to the library list in scroll-free preview mode. */
+const LIBRARY_SCROLL_FREE_CLASS = "vt-library-scroll-free";
 
 export interface FloatCardPose {
   x: number;
@@ -636,6 +640,10 @@ interface FloatDragState {
   dropTargetRect: FloatRect | null;
   /** insertBeforeCategoryId captured at category drop capture (undefined = none). */
   categoryInsertBefore: string | null | undefined;
+  /** Library LAND anchor row tabId (null = end of list, undefined = not land). */
+  libraryLandAnchorId: string | null | undefined;
+  /** Original inline padding-bottom of the library list before preview. */
+  librarySavedPaddingBottom: string;
   /** Active insertion line captured at drop release (before DOM re-render). */
   releaseLineSnapshot: LineExitSnapshot | null;
   finishing: boolean;
@@ -651,6 +659,9 @@ interface FloatDragState {
   /** Restores inline styles of siblings compensated on cancel return. */
   returnLayoutRestores: Array<() => void>;
   onMove: (e: Event) => void;
+  /** screenX - clientX / screenY - clientY of the inner window viewport origin. */
+  screenOffsetX: number;
+  screenOffsetY: number;
   onBubbleDragOver: (e: Event) => void;
   onCaptureDrop: (e: Event) => void;
   onRendered: (e: Event) => void;
@@ -886,9 +897,12 @@ function prepareOriginalRowCard(
   const savedWrapperCssText = categoryWrapper?.style.cssText ?? "";
 
   let proxy: HTMLElement | null = null;
-  if (kind === "item" && sourceParent) {
+  if ((kind === "item" || kind === "library") && sourceParent) {
     proxy = createXhtmlEl(doc, "div");
-    proxy.className = "vertical-tabs-item vt-drag-source-collapsed";
+    proxy.className =
+      kind === "library"
+        ? "vertical-tabs-home-btn vt-drag-source-collapsed vt-library-source-collapsed"
+        : "vertical-tabs-item vt-drag-source-collapsed";
     proxy.setAttribute(SOURCE_PROXY_ATTR, "1");
     const tabId = sourceRow.dataset.tabId;
     if (tabId) proxy.dataset.tabId = tabId;
@@ -944,7 +958,7 @@ function prepareOriginalRowCard(
   // headers use their own background color (also stored in the CSS variable so
   // removing inline background-color at surface-alpha >= 1 keeps it).
   const cardBgOverride =
-    kind === "item"
+    kind === "item" || kind === "library"
       ? computeItemCardBackgroundOverride(
           sourceRow.classList.contains("active"),
           isDarkMode(doc),
@@ -1431,6 +1445,10 @@ export function startFloatDrag(
       : sourceRow.dataset.tabId || "";
 
   const hasPointer = event.clientX !== 0 || event.clientY !== 0;
+  const hasScreenPointer =
+    (event.screenX !== 0 || event.screenY !== 0) &&
+    Number.isFinite(event.screenX) &&
+    Number.isFinite(event.screenY);
   const clientX = hasPointer ? event.clientX : rect.left + rect.width / 2;
   const clientY = hasPointer ? event.clientY : rect.top + rect.height / 2;
   const grabX = clamp(clientX - rect.left, 0, rect.width);
@@ -1527,7 +1545,7 @@ export function startFloatDrag(
         : "";
       const card = buildDecorativeClone(doc, src, layerRect, layer);
       const layerBgOverride =
-        kind === "item"
+        kind === "item" || kind === "library"
           ? computeItemCardBackgroundOverride(
               src.classList.contains("active"),
               isDarkMode(doc),
@@ -1590,6 +1608,8 @@ export function startFloatDrag(
     offY: 0,
     dropTargetRect: null,
     categoryInsertBefore: undefined,
+    libraryLandAnchorId: undefined,
+    librarySavedPaddingBottom: "",
     releaseLineSnapshot: null,
     finishing: false,
     flightLaunched: false,
@@ -1604,6 +1624,16 @@ export function startFloatDrag(
         ? createDragDebugData()
         : null,
     returnLayoutRestores: [],
+    screenOffsetX: (() => {
+      const mozX = (win as any)?.mozInnerScreenX;
+      if (typeof mozX === "number" && Number.isFinite(mozX)) return mozX;
+      return hasScreenPointer && hasPointer ? event.screenX - clientX : 0;
+    })(),
+    screenOffsetY: (() => {
+      const mozY = (win as any)?.mozInnerScreenY;
+      if (typeof mozY === "number" && Number.isFinite(mozY)) return mozY;
+      return hasScreenPointer && hasPointer ? event.screenY - clientY : 0;
+    })(),
     onMove: (ev: Event) => {
       const e = ev as DragEvent;
       if (state.finishing) return;
@@ -1612,22 +1642,35 @@ export function startFloatDrag(
       } catch {
         // Ignore protected-mode DataTransfer errors.
       }
-      if (
-        typeof e.clientX !== "number" ||
-        typeof e.clientY !== "number" ||
-        (e.clientX === 0 && e.clientY === 0)
-      ) {
-        return;
-      }
-      state.pointerX = e.clientX;
-      state.pointerY = e.clientY;
-      if (state.debug && win) {
+      if (!win) return;
+      const now = win.performance?.now() ?? Date.now();
+
+      // Single coordinate source for BOTH `drag` and `dragover`: screenX/Y.
+      // In Gecko, `clientX/clientY` on drag events (and on dragover events
+      // retargeted around an <iframe>/<browser>) switch reference frame or
+      // report 0 once the cursor crosses into the reader's PDF iframe, whereas
+      // screenX/screenY always carry the OS cursor's screen position. Mixing
+      // sub-document client coords or raw clientX/Y caused the card to jump.
+      const hasScreen =
+        typeof e.screenX === "number" &&
+        typeof e.screenY === "number" &&
+        Number.isFinite(e.screenX) &&
+        Number.isFinite(e.screenY) &&
+        (e.screenX !== 0 || e.screenY !== 0);
+      if (!hasScreen) return;
+
+      const cx = e.screenX - state.screenOffsetX;
+      const cy = e.screenY - state.screenOffsetY;
+      if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+      state.pointerX = cx;
+      state.pointerY = cy;
+      if (state.debug) {
         recordMoveDebug(
           state.debug,
           e.type === "drag" ? "drag" : "dragover",
-          e.clientX,
-          e.clientY,
-          win.performance?.now() ?? Date.now(),
+          cx,
+          cy,
+          now,
         );
       }
     },
@@ -2037,18 +2080,19 @@ function placeOriginalRowBack(
 }
 
 /**
- * On cancel / invalid drop, pin the source proxy IMMEDIATELY to its final
- * static height and natural margins (no 280ms height chase, so the landing
- * target never moves), and FLIP-precompensate following siblings so their
- * on-screen positions do not jump by a single pixel on this frame. After a
- * single reflow the compensation is released through a plain transform
- * transition so surrounding rows glide to natural geometry while the proxy
- * itself stays completely stationary.
+ * On cancel / invalid drop, grow the return placeholder from its current
+ * height (usually 0) to the original row's full height via a CSS height +
+ * margin transition starting on the release frame — never popping a full-size
+ * box into flow in a single frame. Because `proxy` grows smoothly in normal
+ * flow, following rows are pushed down smoothly by layout itself (and any
+ * sibling preview unshift transitions glide concurrently), so no sibling
+ * FLIP freeze is needed. `staticTargetRect` locks the final border-box slot
+ * for the return flight so the landing target never drifts mid-flight.
  */
 function pinStaticReturnSlot(
   doc: Document,
   c: FloatCardLayer,
-  state: FloatDragState,
+  _state: FloatDragState,
 ): void {
   const proxy = c.proxy;
   if (!proxy || !proxy.isConnected || !proxy.parentNode) return;
@@ -2056,10 +2100,16 @@ function pinStaticReturnSlot(
   const parentEl = proxy.parentElement;
   if (!parentEl) return;
 
+  // Measure current (pre-class-removal) computed box before touching anything.
+  const cs0 = win ? win.getComputedStyle(proxy) : null;
+  const startH = cs0 ? parseFloat(cs0.height) || 0 : 0;
+  const startMT = cs0 ? parseFloat(cs0.marginTop) || 0 : 0;
+  const startMB = cs0 ? parseFloat(cs0.marginBottom) || 0 : 0;
+
   let mTop = 4;
   let mBottom = 4;
-  let mLeft: string | null = null;
-  let mRight: string | null = null;
+  let mLeftPx = 4;
+  let mRightPx = 4;
   const sampleSib = Array.from(parentEl.children).find(
     (el) =>
       el !== proxy &&
@@ -2071,49 +2121,20 @@ function pinStaticReturnSlot(
   if (cs) {
     const t = parseFloat(cs.marginTop);
     const b = parseFloat(cs.marginBottom);
+    const l = parseFloat(cs.marginLeft);
+    const r = parseFloat(cs.marginRight);
     if (Number.isFinite(t)) mTop = t;
     if (Number.isFinite(b)) mBottom = b;
-    mLeft = cs.marginLeft || null;
-    mRight = cs.marginRight || null;
-  }
-
-  // Collect following rows and their exact current visual tops (including any
-  // mid-transition transform from the pre-dragover preview clearing).
-  const following: Array<{
-    el: HTMLElement;
-    beforeTop: number;
-    savedTransition: string;
-    savedTransitionPriority: string;
-    savedTransform: string;
-    savedTransformPriority: string;
-  }> = [];
-  let seenProxy = false;
-  for (const child of Array.from(parentEl.children)) {
-    const el = child as HTMLElement;
-    if (el === proxy) {
-      seenProxy = true;
-      continue;
-    }
-    if (
-      !seenProxy ||
-      !el.classList?.contains("vertical-tabs-item") ||
-      el.hasAttribute(SOURCE_PROXY_ATTR) ||
-      el.classList.contains("vt-drag-source-collapsed")
-    ) {
-      continue;
-    }
-    following.push({
-      el,
-      beforeTop: el.getBoundingClientRect().top,
-      savedTransition: el.style.getPropertyValue("transition"),
-      savedTransitionPriority: el.style.getPropertyPriority("transition"),
-      savedTransform: el.style.getPropertyValue("transform"),
-      savedTransformPriority: el.style.getPropertyPriority("transform"),
-    });
+    if (Number.isFinite(l)) mLeftPx = l;
+    if (Number.isFinite(r)) mRightPx = r;
   }
 
   const targetH = computeReturnSlotTargetHeight(c.sourceRect.height);
-  proxy.classList.remove("vt-drag-source-collapsed", "vt-drop-preview-shift");
+  proxy.classList.remove(
+    "vt-drag-source-collapsed",
+    "vt-library-source-collapsed",
+    "vt-drop-preview-shift",
+  );
   proxy.classList.add(RETURN_SLOT_CLASS);
   proxy.style.removeProperty("--vt-drop-shift-y");
   proxy.style.removeProperty("--vt-ripple-delay");
@@ -2121,85 +2142,45 @@ function pinStaticReturnSlot(
   proxy.style.setProperty("min-height", "0px", "important");
   proxy.style.setProperty("padding-top", "0px", "important");
   proxy.style.setProperty("padding-bottom", "0px", "important");
-  proxy.style.setProperty("margin-top", `${mTop}px`, "important");
-  proxy.style.setProperty("margin-bottom", `${mBottom}px`, "important");
-  if (mLeft !== null)
-    proxy.style.setProperty("margin-left", mLeft, "important");
-  if (mRight !== null)
-    proxy.style.setProperty("margin-right", mRight, "important");
+  proxy.style.setProperty("margin-left", `${mLeftPx}px`, "important");
+  proxy.style.setProperty("margin-right", `${mRightPx}px`, "important");
+  proxy.style.setProperty("margin-top", `${startMT}px`, "important");
+  proxy.style.setProperty("margin-bottom", `${startMB}px`, "important");
   proxy.style.setProperty("opacity", "0", "important");
+  proxy.style.setProperty("overflow", "hidden", "important");
+  proxy.style.setProperty("pointer-events", "none", "important");
   proxy.style.setProperty("transition", "none", "important");
   proxy.style.setProperty("transform", "none", "important");
+  proxy.style.setProperty("height", `${startH}px`, "important");
+
+  // Commit the exact pre-release footprint BEFORE starting the transition.
+  void proxy.offsetHeight;
+  const prStart = proxy.getBoundingClientRect();
+  c.staticTargetRect = {
+    left: prStart.left,
+    top: prStart.top + (mTop - startMT),
+  };
+
+  proxy.style.setProperty(
+    "transition",
+    "height 0.25s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.25s cubic-bezier(0.22, 1, 0.36, 1), margin-bottom 0.25s cubic-bezier(0.22, 1, 0.36, 1)",
+    "important",
+  );
+  proxy.style.setProperty("margin-top", `${mTop}px`, "important");
+  proxy.style.setProperty("margin-bottom", `${mBottom}px`, "important");
   proxy.style.setProperty("height", `${targetH}px`, "important");
 
-  const compensated: typeof following = [];
-  for (const f of following) {
-    f.el.style.setProperty("transition", "none", "important");
-    f.el.style.setProperty("transform", "none", "important");
-    const layoutTop = f.el.getBoundingClientRect().top;
-    const offsetY = f.beforeTop - layoutTop;
-    if (Math.abs(offsetY) > 0.05) {
-      f.el.style.setProperty(
-        "transform",
-        `translate3d(0px, ${round2(offsetY)}px, 0)`,
-        "important",
-      );
-      compensated.push(f);
+  // Strip any leftover preview-shift class without touching inline transforms,
+  // letting the rows' own transform transitions finish smoothly.
+  for (const child of Array.from(parentEl.children)) {
+    const el = child as HTMLElement;
+    if (el === proxy || !el.classList?.contains("vt-drop-preview-shift")) {
+      continue;
     }
+    el.classList.remove("vt-drop-preview-shift");
+    el.style.removeProperty("--vt-drop-shift-y");
+    el.style.removeProperty("--vt-ripple-delay");
   }
-
-  // Commit all precompensation offsets at once before any paint happens.
-  void (parentEl as HTMLElement).offsetHeight;
-
-  const restoreAll = () => {
-    for (const f of following) {
-      if (!f.el.isConnected) continue;
-      if (f.savedTransition) {
-        f.el.style.setProperty(
-          "transition",
-          f.savedTransition,
-          f.savedTransitionPriority,
-        );
-      } else {
-        f.el.style.removeProperty("transition");
-      }
-      if (f.savedTransform) {
-        f.el.style.setProperty(
-          "transform",
-          f.savedTransform,
-          f.savedTransformPriority,
-        );
-      } else {
-        f.el.style.removeProperty("transform");
-      }
-    }
-  };
-  state.returnLayoutRestores.push(restoreAll);
-
-  for (const f of compensated) {
-    f.el.style.setProperty(
-      "transition",
-      "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
-      "important",
-    );
-    f.el.style.setProperty(
-      "transform",
-      "translate3d(0px, 0px, 0)",
-      "important",
-    );
-  }
-
-  // Clean up the temporary inline transition once the short glide is done.
-  const cleanupTimer = win?.setTimeout(() => {
-    restoreAll();
-    const idx = state.returnLayoutRestores.indexOf(restoreAll);
-    if (idx >= 0) state.returnLayoutRestores.splice(idx, 1);
-  }, 260);
-  if (cleanupTimer !== undefined) state.timers.push(cleanupTimer);
-
-  // Proxy border-box top/margins are now final; this point is immutable.
-  const pr = proxy.getBoundingClientRect();
-  c.staticTargetRect = { left: pr.left, top: pr.top };
 }
 
 /**
@@ -2502,6 +2483,327 @@ export function setCategoryFloatDropInsertBefore(
   state.categoryInsertBefore = insertBeforeId;
 }
 
+/**
+ * Pin an invisible one-row library placeholder box on the release frame:
+ * - LAND: convert the preview gap into a stationary full-height slot at the
+ *   target DOM slot IMMEDIATELY. `padding-bottom` is swapped to its saved value
+ *   with the list's transition FROZEN in the same reflow that gives `proxy`
+ *   flow height — otherwise the 0.2s `padding-bottom` transition leaves a
+ *   second one-row blank area at the bottom of the list for ~200ms after
+ *   release (the transient extra bottom placeholder). Siblings are FLIP
+ *   precompensated so none of them move on frame 1, then glide over 240ms.
+ * - CANCEL: grow `proxy` at its original DOM slot from its current height to
+ *   full row height via a CSS transition starting on release, while
+ *   `padding-bottom` eases back with its normal CSS transition — a gradual
+ *   height appearance with no sudden layout jump and no double reservation.
+ */
+function pinLibrarySlotBox(
+  doc: Document,
+  c: FloatCardLayer,
+  state: FloatDragState,
+  isLand: boolean,
+): void {
+  const proxy = c.proxy;
+  if (!proxy || !proxy.isConnected || !proxy.parentElement) return;
+  const list = proxy.parentElement as HTMLElement;
+  const win = doc.defaultView;
+  // Scroll-free preview mode reserves the bottom gap with a sibling spacer
+  // outside the scroll container (see libraryTabDrop.ts). When present, the
+  // release must animate/swap that spacer instead of list padding so the list
+  // never gains a scrollbar or drag-autoscroll range.
+  const spacer =
+    (list.parentElement?.querySelector(
+      `:scope > .${LIBRARY_DROP_SPACER_CLASS}`,
+    ) as HTMLElement | null) ?? null;
+  let spacerCleaned = false;
+  const cleanupSpacerMode = () => {
+    if (spacerCleaned) return;
+    spacerCleaned = true;
+    // Keep the persistent spacer node mounted for the next preview session.
+    // If it is still expanded, a newer drag already owns it: leave both the
+    // gap and its scroll-free override untouched.
+    const currentHeight = spacer
+      ? parseFloat(win?.getComputedStyle(spacer).height || "0") || 0
+      : 0;
+    if (currentHeight >= 0.5) return;
+    if (spacer) {
+      spacer.style.removeProperty("transition");
+      spacer.style.height = "0px";
+    }
+    if (list.isConnected) {
+      list.classList.remove(LIBRARY_SCROLL_FREE_CLASS);
+    }
+  };
+
+  // Measure pre-reset computed box BEFORE removing the collapsed classes.
+  const cs0 = win ? win.getComputedStyle(proxy) : null;
+  const startH = cs0 ? parseFloat(cs0.height) || 0 : 0;
+  const startMT = cs0 ? parseFloat(cs0.marginTop) || 0 : 0;
+  const startMB = cs0 ? parseFloat(cs0.marginBottom) || 0 : 0;
+
+  const rows = Array.from(
+    list.querySelectorAll(
+      `:scope > .vertical-tabs-home-btn:not([${SOURCE_PROXY_ATTR}])`,
+    ),
+  ) as HTMLElement[];
+  const sample =
+    rows.find((el) => !el.classList.contains("vt-drag-source-collapsed")) ??
+    rows[0] ??
+    null;
+  const cs = sample && win ? win.getComputedStyle(sample) : null;
+  const mt = cs ? parseFloat(cs.marginTop) || 4 : 4;
+  const mb = cs ? parseFloat(cs.marginBottom) || 4 : 4;
+  const ml = cs?.marginLeft || "4px";
+  const mr = cs?.marginRight || "4px";
+  const targetH = round2(c.sourceRect.height);
+
+  // Common proxy reset (keeps height/margins on inline `!important` styles),
+  // immediately pinning the initial box footprint so NO layout read below can
+  // ever observe a transient un-collapsed / natural-margin intermediate box.
+  proxy.classList.remove(
+    "vt-drag-source-collapsed",
+    "vt-library-source-collapsed",
+    "vt-drop-preview-shift",
+    "drag-over",
+  );
+  proxy.classList.add(RETURN_SLOT_CLASS);
+  proxy.style.removeProperty("--vt-drop-shift-y");
+  proxy.style.removeProperty("--vt-ripple-delay");
+  proxy.style.setProperty("box-sizing", "border-box", "important");
+  proxy.style.setProperty("min-height", "0px", "important");
+  proxy.style.setProperty("padding-top", "0px", "important");
+  proxy.style.setProperty("padding-bottom", "0px", "important");
+  proxy.style.setProperty("border-width", "0px", "important");
+  proxy.style.setProperty("background", "transparent", "important");
+  proxy.style.setProperty("box-shadow", "none", "important");
+  proxy.style.setProperty("outline", "none", "important");
+  proxy.style.setProperty("overflow", "hidden", "important");
+  proxy.style.setProperty("margin-left", ml, "important");
+  proxy.style.setProperty("margin-right", mr, "important");
+  proxy.style.setProperty("margin-top", `${startMT}px`, "important");
+  proxy.style.setProperty("margin-bottom", `${startMB}px`, "important");
+  proxy.style.setProperty("opacity", "0", "important");
+  proxy.style.setProperty("visibility", "visible", "important");
+  proxy.style.setProperty("transition", "none", "important");
+  proxy.style.setProperty("transform", "none", "important");
+  proxy.style.setProperty("height", `${startH}px`, "important");
+  proxy.style.setProperty("pointer-events", "none", "important");
+
+  // Commit pre-release footprint and read its exact border-box origin.
+  void proxy.offsetHeight;
+  const prStart = proxy.getBoundingClientRect();
+
+  if (!isLand) {
+    // CANCEL: smooth height growth from current computed box, no layout pop.
+    c.staticTargetRect = {
+      left: prStart.left,
+      top: prStart.top + (mt - startMT),
+    };
+    state.dropTargetRect = {
+      left: prStart.left,
+      top: c.staticTargetRect.top,
+      width: c.sourceRect.width,
+      height: c.sourceRect.height,
+    };
+
+    // Restore bottom reservation with its normal CSS ease-out transition so it
+    // shrinks concurrently with the placeholder height growth (never both
+    // fully open at once). In scroll-free mode the reservation is the external
+    // spacer, never list padding (no scrollbar / autoscroll).
+    if (spacer) {
+      spacer.style.removeProperty("transition");
+      spacer.style.height = "0px";
+    } else if (state.librarySavedPaddingBottom) {
+      list.style.paddingBottom = state.librarySavedPaddingBottom;
+    } else {
+      list.style.removeProperty("padding-bottom");
+    }
+
+    proxy.style.setProperty(
+      "transition",
+      "height 0.25s cubic-bezier(0.22, 1, 0.36, 1), margin-top 0.25s cubic-bezier(0.22, 1, 0.36, 1), margin-bottom 0.25s cubic-bezier(0.22, 1, 0.36, 1)",
+      "important",
+    );
+    proxy.style.setProperty("margin-top", `${mt}px`, "important");
+    proxy.style.setProperty("margin-bottom", `${mb}px`, "important");
+    proxy.style.setProperty("height", `${targetH}px`, "important");
+
+    for (const row of Array.from(
+      list.querySelectorAll(":scope > .vt-drop-preview-shift"),
+    )) {
+      row.classList.remove("vt-drop-preview-shift");
+      (row as HTMLElement).style.removeProperty("--vt-drop-shift-y");
+      (row as HTMLElement).style.removeProperty("--vt-ripple-delay");
+    }
+    if (spacer) {
+      const cleanupTimer = win?.setTimeout(cleanupSpacerMode, 280);
+      if (cleanupTimer !== undefined) state.timers.push(cleanupTimer);
+      state.returnLayoutRestores.push(cleanupSpacerMode);
+    }
+    return;
+  }
+
+  // LAND: stationary one-row box + atomic padding-bottom swap + sibling FLIP.
+  const siblings = rows
+    .filter((el) => el !== proxy)
+    .map((el) => ({
+      el,
+      beforeTop: el.getBoundingClientRect().top,
+      savedTransition: el.style.getPropertyValue("transition"),
+      savedTransitionPriority: el.style.getPropertyPriority("transition"),
+      savedTransform: el.style.getPropertyValue("transform"),
+      savedTransformPriority: el.style.getPropertyPriority("transform"),
+    }));
+
+  const anchorId = state.libraryLandAnchorId;
+  let anchor: HTMLElement | null = null;
+  if (anchorId) {
+    anchor = siblings.find((s) => s.el.dataset.tabId === anchorId)?.el ?? null;
+  }
+  if (anchor) {
+    list.insertBefore(proxy, anchor);
+  } else {
+    list.appendChild(proxy);
+  }
+
+  const savedListTransition = list.style.getPropertyValue("transition");
+  const savedListTransitionPriority =
+    list.style.getPropertyPriority("transition");
+  const savedSpacerTransition = spacer
+    ? {
+        value: spacer.style.getPropertyValue("transition"),
+        priority: spacer.style.getPropertyPriority("transition"),
+      }
+    : null;
+  list.style.setProperty("transition", "none", "important");
+  if (spacer) {
+    // Collapse the external reservation in the same atomic commit as the
+    // pinned proxy + cleared preview shifts, so total height stays constant.
+    spacer.style.setProperty("transition", "none", "important");
+    spacer.style.height = "0px";
+    list.style.removeProperty("padding-bottom");
+  } else if (state.librarySavedPaddingBottom) {
+    list.style.paddingBottom = state.librarySavedPaddingBottom;
+  } else {
+    list.style.removeProperty("padding-bottom");
+  }
+
+  proxy.style.setProperty("margin-top", `${mt}px`, "important");
+  proxy.style.setProperty("margin-bottom", `${mb}px`, "important");
+  proxy.style.setProperty("transition", "none", "important");
+  proxy.style.setProperty("height", `${targetH}px`, "important");
+
+  for (const s of siblings) {
+    s.el.classList.remove("vt-drop-preview-shift");
+    s.el.style.removeProperty("--vt-drop-shift-y");
+    s.el.style.removeProperty("--vt-ripple-delay");
+    s.el.style.setProperty("transition", "none", "important");
+    s.el.style.setProperty("transform", "none", "important");
+  }
+  void list.offsetHeight;
+
+  if (savedListTransition) {
+    list.style.setProperty(
+      "transition",
+      savedListTransition,
+      savedListTransitionPriority,
+    );
+  } else {
+    list.style.removeProperty("transition");
+  }
+  if (spacer) {
+    if (savedSpacerTransition?.value) {
+      spacer.style.setProperty(
+        "transition",
+        savedSpacerTransition.value,
+        savedSpacerTransition.priority,
+      );
+    } else {
+      spacer.style.removeProperty("transition");
+    }
+  }
+
+  const compensated: typeof siblings = [];
+  for (const s of siblings) {
+    const layoutTop = s.el.getBoundingClientRect().top;
+    const offsetY = s.beforeTop - layoutTop;
+    if (Math.abs(offsetY) > 0.05) {
+      s.el.style.setProperty(
+        "transform",
+        `translate3d(0px, ${round2(offsetY)}px, 0)`,
+        "important",
+      );
+      compensated.push(s);
+    }
+  }
+
+  void list.offsetHeight;
+
+  const restoreAll = () => {
+    for (const s of siblings) {
+      if (!s.el.isConnected) continue;
+      if (s.savedTransition) {
+        s.el.style.setProperty("transition", s.savedTransition, s.savedTransitionPriority);
+      } else {
+        s.el.style.removeProperty("transition");
+      }
+      if (s.savedTransform) {
+        s.el.style.setProperty("transform", s.savedTransform, s.savedTransformPriority);
+      } else {
+        s.el.style.removeProperty("transform");
+      }
+    }
+  };
+  state.returnLayoutRestores.push(restoreAll);
+
+  for (const s of compensated) {
+    s.el.style.setProperty(
+      "transition",
+      "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+      "important",
+    );
+    s.el.style.setProperty("transform", "translate3d(0px, 0px, 0)", "important");
+  }
+
+  const cleanupTimer = win?.setTimeout(() => {
+    restoreAll();
+    const idx = state.returnLayoutRestores.indexOf(restoreAll);
+    if (idx >= 0) state.returnLayoutRestores.splice(idx, 1);
+  }, 260);
+  if (cleanupTimer !== undefined) state.timers.push(cleanupTimer);
+
+  if (spacer) {
+    const spacerCleanupTimer = win?.setTimeout(cleanupSpacerMode, 260);
+    if (spacerCleanupTimer !== undefined) {
+      state.timers.push(spacerCleanupTimer);
+    }
+    state.returnLayoutRestores.push(cleanupSpacerMode);
+  }
+
+  const pr = proxy.getBoundingClientRect();
+  state.dropTargetRect = {
+    left: pr.left,
+    top: pr.top,
+    width: c.sourceRect.width,
+    height: c.sourceRect.height,
+  };
+}
+
+/**
+ * Record the library land anchor (row tabId to insert before, or null for end)
+ * and the list's original inline padding-bottom before pinning the slot.
+ */
+export function setLibraryFloatDropTarget(
+  doc: Document,
+  anchorTabId: string | null | undefined,
+  savedPaddingBottom: string,
+): void {
+  const state = getState(doc);
+  if (!state || state.finishing || state.kind !== "library") return;
+  state.libraryLandAnchorId = anchorTabId;
+  state.librarySavedPaddingBottom = savedPaddingBottom;
+}
+
 /** Capture the visible insertion line before release cleanup removes it. */
 export function captureFloatReleaseLineSnapshot(doc: Document): void {
   const state = getState(doc);
@@ -2587,6 +2889,13 @@ export function finishFloatDrag(
   if (state.kind === "item" && outcome === "cancel") {
     for (const c of state.cards) {
       if (c.isOriginalNode) pinStaticReturnSlot(doc, c, state);
+    }
+  }
+  // Library land AND cancel both pin a stationary blank placeholder on the
+  // release frame so it stays put until the flying card arrives.
+  if (state.kind === "library") {
+    for (const c of state.cards) {
+      if (c.isOriginalNode) pinLibrarySlotBox(doc, c, state, outcome === "land");
     }
   }
 
@@ -2702,6 +3011,16 @@ export function finishFloatDrag(
         row: null,
       };
     }
+    // Library land: the pinned proxy box itself is the stationary placeholder
+    // and the exact landing target (tracks any native-order sync adjustment).
+    if (
+      state.kind === "library" &&
+      outcome === "land" &&
+      c.proxy?.isConnected
+    ) {
+      const pr = c.proxy.getBoundingClientRect();
+      return { rect: { left: pr.left, top: pr.top }, row: null };
+    }
     const realRow = findRealRowForTab(doc, state.kind, c.tabId);
     if (realRow) {
       normalizeTargetRowForMeasurement(realRow);
@@ -2750,6 +3069,9 @@ export function finishFloatDrag(
   ): { left: number; top: number } => {
     if (c.staticTargetRect) {
       return { ...c.staticTargetRect };
+    }
+    if (state.kind === "library" && outcome === "land") {
+      return computeTargetFor(c).rect;
     }
     if (outcome === "land" && state.dropTargetRect) {
       return { left: state.dropTargetRect.left, top: state.dropTargetRect.top };
@@ -2807,7 +3129,9 @@ export function finishFloatDrag(
     if (c.isOriginalNode) {
       // Category slots are pinned directly on the wrapper itself (no separate
       // proxy row): hand the header straight back into that pinned wrapper.
-      const preferProxy = outcome === "cancel" && c.proxy?.isConnected;
+      const preferProxy =
+        c.proxy?.isConnected &&
+        (outcome === "cancel" || state.kind === "library");
       const latestTarget =
         preferProxy || c.staticTargetRect
           ? null
@@ -2921,7 +3245,14 @@ export function finishFloatDrag(
         let needRefresh = false;
         for (const c of liveCards) {
           if (c.completed) continue;
-          if (c.targetRow && c.targetRow.isConnected) {
+          if (
+            state.kind === "library" &&
+            c.proxy &&
+            c.proxy.isConnected
+          ) {
+            const r = c.proxy.getBoundingClientRect();
+            state.targets[c.layer].rect = { left: r.left, top: r.top };
+          } else if (c.targetRow && c.targetRow.isConnected) {
             const r = c.targetRow.getBoundingClientRect();
             state.targets[c.layer].rect = { left: r.left, top: r.top };
           } else {

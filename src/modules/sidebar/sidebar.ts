@@ -5,7 +5,13 @@ import { applyTabHeightStyle } from "../render/tabHeight";
 import { attachScrollbarAutoHide } from "../render/scrollbarAutoHide";
 import { dispatchVtEvent } from "../core/events";
 import { isDarkMode } from "../render/colorUtils";
-import { cloudIcon, pinFillIcon, pinIcon, svgElement } from "../ui/iconSvgs";
+import {
+  cloudIcon,
+  moreIcon,
+  pinFillIcon,
+  pinIcon,
+  svgElement,
+} from "../ui/iconSvgs";
 import { showSyncMenu } from "../sync/syncMenu";
 import { isSyncIconVisible } from "../sync/syncPreferences";
 import { setReaderResizeCursor } from "./readerResizeCursor";
@@ -198,9 +204,6 @@ export function createSidebar(doc: Document): HTMLElement {
             attributes: {
               title: getString("vertical-tabs-more-menu"),
             },
-            properties: {
-              textContent: "⋯",
-            },
           },
         ],
       },
@@ -226,6 +229,11 @@ export function createSidebar(doc: Document): HTMLElement {
     ".vertical-tabs-more-btn",
   ) as HTMLElement | null;
   if (header && moreButton) {
+    const moreIconEl = svgElement(doc, moreIcon());
+    if (moreIconEl) {
+      moreButton.textContent = "";
+      moreButton.appendChild(moreIconEl);
+    }
     const syncButton = doc.createElementNS(
       "http://www.w3.org/1999/xhtml",
       "button",

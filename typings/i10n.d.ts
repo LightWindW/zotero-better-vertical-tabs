@@ -50,6 +50,7 @@ export type FluentMessageId =
   | 'pref-vertical-tabs-delete-saved-categories-hint'
   | 'pref-vertical-tabs-enable-blur'
   | 'pref-vertical-tabs-enabled'
+  | 'pref-vertical-tabs-hide-native-tab-bar'
   | 'pref-vertical-tabs-protect-categorized-tabs'
   | 'pref-vertical-tabs-protect-categorized-tabs-hint'
   | 'pref-vertical-tabs-reader-memory'

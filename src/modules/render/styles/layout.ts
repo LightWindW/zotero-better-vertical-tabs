@@ -214,6 +214,13 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       right: 8px;
     }
 
+    #${SIDEBAR_ID} .vertical-tabs-more-btn svg {
+      display: block;
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+
     #${SIDEBAR_ID} .vertical-tabs-more-btn:hover,
     #${SIDEBAR_ID} .vertical-tabs-more-btn.vertical-tabs-more-btn-menu-open,
     #${SIDEBAR_ID} .vertical-tabs-sync-btn:hover {

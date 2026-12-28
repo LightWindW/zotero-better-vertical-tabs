@@ -127,7 +127,7 @@ function animateTitleBarHeight(
 }
 
 export function isNativeTabBarHidden(): boolean {
-  return getPref("verticalTabs.nativeTabBarHidden") ?? false;
+  return getPref("verticalTabs.nativeTabBarHidden") ?? true;
 }
 
 function isVtGloballyEnabled(): boolean {
@@ -597,14 +597,11 @@ export function restoreNativeTabBar(doc: Document): void {
 /**
  * Toggle the native tab strip for all main windows. The strip's height
  * collapses/expands smoothly (0.3s); the upper VT library-tabs section stays
- * visible in both states.
+ * visible in both states. The preference observer in lazyInit animates every
+ * initialized window, so this only persists the new value.
  */
-export function toggleNativeTabBar(doc: Document): void {
-  const hidden = !isNativeTabBarHidden();
-  setPref("verticalTabs.nativeTabBarHidden", hidden);
-  for (const win of Zotero.getMainWindows()) {
-    setNativeTabBarHiddenAnimated(win.document, hidden);
-  }
+export function toggleNativeTabBar(_doc: Document): void {
+  setPref("verticalTabs.nativeTabBarHidden", !isNativeTabBarHidden());
 }
 
 /** Per-window teardown: tab bar restored, library section removed. */

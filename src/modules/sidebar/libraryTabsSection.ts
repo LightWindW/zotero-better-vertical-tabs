@@ -25,6 +25,7 @@ import {
   canDragLibraryTab,
   isLibraryTabId,
 } from "../utils/libraryTabs";
+import { showLibraryTabContextMenu } from "../render/contextMenu";
 
 export const LIBRARY_BLOCK_CLASS = "vertical-tabs-home-block";
 export const LIBRARY_LIST_CLASS = "vertical-tabs-library-tabs";
@@ -37,8 +38,13 @@ export const LIBRARY_SEPARATOR_CLASS = "vertical-tabs-home-separator";
 export const LIBRARY_EMPTY_CLASS = "vertical-tabs-library-empty";
 export const LIBRARY_INDICATOR_CLASS = "vertical-tabs-library-drop-indicator";
 export const LIBRARY_SOURCE_COLLAPSED_CLASS = "vt-library-source-collapsed";
+export const LIBRARY_CLOSING_CLASS = "vt-library-row-closing";
+export const LIBRARY_ENTERING_CLASS = "vt-library-row-entering";
+export const LIBRARY_ENTERING_FADE_CLASS = "vt-library-row-entering-fade";
 export const LIBRARY_PINNED_CLASS = "vt-library-tab-pinned";
 export const LIBRARY_TRANSFER_TYPE = "application/x-vt-library-tab";
+/** Drag type used by library-level rows in Zotero's main-pane collection tree. */
+export const LIBRARY_ENTRY_TRANSFER_TYPE = "application/x-vt-library-entry";
 
 const TAB_BAR_CONTAINER_ID = "tab-bar-container";
 const TAB_BAR_OBSERVER_KEY = "__vtLibraryTabsBarObserver";
@@ -153,6 +159,11 @@ function createLibraryRow(doc: Document, tabId: string): HTMLElement {
     e.stopPropagation();
     closeLibraryTab(doc, tabId);
   });
+  row.addEventListener("contextmenu", (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showLibraryTabContextMenu(doc, tabId, e.clientX, e.clientY, row);
+  });
   return row;
 }
 
@@ -210,8 +221,87 @@ function updateLibraryRow(
   row.draggable = canDragLibraryTab(ztabs, entry, totalLibraryTabs);
 }
 
+const SYNC_HOLD_KEY = "__vtLibraryTabsSyncHold";
+const SYNCED_ONCE_KEY = "__vtLibraryTabsSyncedOnce";
+const ROW_EXPAND_SUPPRESS_KEY = "__vtLibraryTabsSuppressRowExpand";
+
+/**
+ * When a drop preview gap (or a pinned drag proxy) already occupies the new
+ * row's height, the row must appear in place without a zero-height expansion
+ * animation, otherwise the whole library section would dip and grow again.
+ */
+export function setLibraryRowExpandSuppressed(
+  doc: Document,
+  suppress: boolean,
+): void {
+  if (suppress) {
+    (doc as any)[ROW_EXPAND_SUPPRESS_KEY] = true;
+  } else {
+    delete (doc as any)[ROW_EXPAND_SUPPRESS_KEY];
+  }
+}
+
+/**
+ * Hold / release library-section DOM syncing across a library-tab float drag
+ * and its landing/cancel flight. While the original row is floating outside
+ * the list, `list` only contains its synthetic source proxy — syncing against
+ * native tabs mid-flight would mistake the proxy for the real row (moving it
+ * around, updating its icon/innerHTML, or creating a duplicate row).
+ * Releasing the hold runs one immediate sync to reconcile with native order.
+ */
+export function setLibraryTabsSyncHold(doc: Document, hold: boolean): void {
+  if (hold) {
+    (doc as any)[SYNC_HOLD_KEY] = true;
+    return;
+  }
+  const had = !!(doc as any)[SYNC_HOLD_KEY];
+  delete (doc as any)[SYNC_HOLD_KEY];
+  if (had) {
+    const prevSuppress = !!(doc as any)[ROW_EXPAND_SUPPRESS_KEY];
+    setLibraryRowExpandSuppressed(doc, true);
+    try {
+      syncLibraryTabsSection(doc);
+    } finally {
+      setLibraryRowExpandSuppressed(doc, prevSuppress);
+    }
+  }
+}
+
+/**
+ * Collapse a removed row smoothly (height/margins/padding -> 0) and remove it
+ * once the transition finishes. Keeping the row in flow while it shrinks lets
+ * every following library row and everything below the section move upward
+ * continuously instead of jumping by one row on the close frame.
+ */
+function animateRowOut(doc: Document, row: HTMLElement): void {
+  const win = doc.defaultView;
+  if (!win) {
+    row.remove();
+    return;
+  }
+  const startHeight = row.getBoundingClientRect().height || row.offsetHeight;
+  row.style.height = `${startHeight}px`;
+  // Stop any in-progress enter animation only after pinning its current visual
+  // height inline — CSS animations override inline height and would otherwise
+  // block the collapse transition.
+  row.classList.remove(LIBRARY_ENTERING_CLASS, LIBRARY_ENTERING_FADE_CLASS);
+  void row.offsetHeight;
+  row.classList.add(LIBRARY_CLOSING_CLASS);
+  row.style.height = "0px";
+  row.style.minHeight = "0px";
+  row.style.marginTop = "0px";
+  row.style.marginBottom = "0px";
+  row.style.paddingTop = "0px";
+  row.style.paddingBottom = "0px";
+  row.style.opacity = "0";
+  win.setTimeout(() => {
+    row.remove();
+  }, 240);
+}
+
 /** Mirror the current library tabs into the sidebar section. */
 export function syncLibraryTabsSection(doc: Document): void {
+  if ((doc as any)[SYNC_HOLD_KEY]) return;
   const block = getLibraryBlock(doc);
   const list = getLibraryList(doc);
   if (!block || !list) return;
@@ -222,27 +312,54 @@ export function syncLibraryTabsSection(doc: Document): void {
 
   const existing = new Map<string, HTMLElement>();
   for (const row of Array.from<HTMLElement>(
-    list.querySelectorAll(`:scope > .${LIBRARY_BTN_CLASS}`),
+    list.querySelectorAll(
+      `:scope > .${LIBRARY_BTN_CLASS}:not([data-vt-source-proxy]):not(.${LIBRARY_CLOSING_CLASS})`,
+    ),
   )) {
     const id = row.dataset.tabId ?? "";
     if (id) existing.set(id, row);
   }
   const keep = new Set(entries.map((entry) => entry.id));
   for (const [id, row] of existing) {
-    if (!keep.has(id)) row.remove();
+    if (!keep.has(id)) animateRowOut(doc, row);
   }
 
+  // Only rows created AFTER the initial population (new library tab opened by
+  // drag-drop / native + button) animate in; the initial render stays instant.
+  const animateNewRows = !!(doc as any)[SYNCED_ONCE_KEY];
+  const suppressRowExpand = !!(doc as any)[ROW_EXPAND_SUPPRESS_KEY];
+  const win = doc.defaultView;
   entries.forEach((entry, index) => {
-    const row = existing.get(entry.id) ?? createLibraryRow(doc, entry.id);
+    let row = existing.get(entry.id);
+    const created = !row;
+    if (!row) row = createLibraryRow(doc, entry.id);
     updateLibraryRow(doc, row, entry, selectedId, ztabs, entries.length);
     // Compare against library rows only — a drop indicator appended to the
     // list is position:absolute and must not shift the insertion reference.
     const currentRow = list
-      .querySelectorAll<HTMLElement>(`:scope > .${LIBRARY_BTN_CLASS}`)
+      .querySelectorAll<HTMLElement>(
+        `:scope > .${LIBRARY_BTN_CLASS}:not([data-vt-source-proxy]):not(.${LIBRARY_CLOSING_CLASS})`,
+      )
       .item(index);
     if (currentRow !== row) list.insertBefore(row, currentRow ?? null);
+    if (created && animateNewRows) {
+      row.classList.remove(
+        LIBRARY_ENTERING_CLASS,
+        LIBRARY_ENTERING_FADE_CLASS,
+      );
+      // Full expansion animates the library section's height so everything
+      // below glides; a reserved drop gap only needs the fade-in.
+      const enterClass = suppressRowExpand
+        ? LIBRARY_ENTERING_FADE_CLASS
+        : LIBRARY_ENTERING_CLASS;
+      row.classList.add(enterClass);
+      win?.setTimeout(() => {
+        row?.classList.remove(enterClass);
+      }, 340);
+    }
   });
 
+  (doc as any)[SYNCED_ONCE_KEY] = true;
   block.classList.toggle("is-empty", entries.length === 0);
 }
 
@@ -362,6 +479,8 @@ export function destroyLibraryTabsSection(doc: Document): void {
     doc.defaultView?.cancelAnimationFrame(state.rafId);
   }
   delete (doc as any)[FRAME_STATE_KEY];
+  delete (doc as any)[SYNCED_ONCE_KEY];
+  delete (doc as any)[ROW_EXPAND_SUPPRESS_KEY];
   destroyLibraryTabsBarObserver(doc);
   getLibraryBlock(doc)?.remove();
   initializedDocs.delete(doc);

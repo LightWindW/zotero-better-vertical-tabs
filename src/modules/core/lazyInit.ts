@@ -63,6 +63,7 @@ import { destroyCategoryPreviewState } from "../drag/categoryPreview";
 import {
   applyNativeTabBarVisibility,
   destroyNativeTabBarToggle,
+  setNativeTabBarHiddenAnimated,
   syncNativeTabBarLayout,
 } from "../sidebar/nativeTabBarToggle";
 import { initLibraryTabsSection } from "../sidebar/libraryTabsSection";
@@ -99,6 +100,7 @@ let _autoExpandObserverID: symbol | null = null;
 let _autoExpandEmbeddedObserverID: symbol | null = null;
 let _expandCollapseAnimationObserverID: symbol | null = null;
 let _compactStripObserverID: symbol | null = null;
+let _nativeTabBarHiddenObserverID: symbol | null = null;
 
 interface WindowState {
   initialized: boolean;
@@ -304,6 +306,26 @@ export async function initVerticalTabs(
       true,
     );
   }
+  if (!_nativeTabBarHiddenObserverID) {
+    _nativeTabBarHiddenObserverID = Zotero.Prefs.registerObserver(
+      `${PREF_NAMESPACE}.verticalTabs.nativeTabBarHidden`,
+      (hidden: boolean) => {
+        // Only applies while VT is enabled; a disabled plugin force-restores
+        // the native tab strip (see destroyNativeTabBarToggle).
+        const enabled = Zotero.Prefs.get(
+          `${PREF_NAMESPACE}.verticalTabs.enabled`,
+          true,
+        ) as boolean;
+        if (!enabled) return;
+        for (const w of Zotero.getMainWindows()) {
+          const ws = getWindowState(w);
+          if (!ws.initialized) continue;
+          setNativeTabBarHiddenAnimated(w.document, !!hidden);
+        }
+      },
+      true,
+    );
+  }
 
   // Scan existing tabs (immediate attempt — clears and re-scans)
   await refreshOpenedPDFs();
@@ -473,6 +495,10 @@ export function destroyVerticalTabs(win: Window): void {
     if (_compactStripObserverID) {
       Zotero.Prefs.unregisterObserver(_compactStripObserverID);
       _compactStripObserverID = null;
+    }
+    if (_nativeTabBarHiddenObserverID) {
+      Zotero.Prefs.unregisterObserver(_nativeTabBarHiddenObserverID);
+      _nativeTabBarHiddenObserverID = null;
     }
   }
 }

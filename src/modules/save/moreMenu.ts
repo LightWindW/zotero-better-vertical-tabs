@@ -25,10 +25,6 @@ import {
 } from "../features/featuresState";
 import { showFeaturesDialog } from "../features/featuresDialog";
 import {
-  isNativeTabBarHidden,
-  toggleNativeTabBar,
-} from "../sidebar/nativeTabBarToggle";
-import {
   getExpandMode,
   scheduleCollapse,
   setContextMenuOpen,
@@ -89,14 +85,6 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
       icon: importIcon(iconColor),
       label: getString("vertical-tabs-import-category"),
       action: () => dispatchVtEvent(doc, "vertical-tabs:show-import-dialog"),
-    },
-    {
-      // No leading icon: keep the empty 16x16 slot as a blank placeholder.
-      icon: "",
-      label: isNativeTabBarHidden()
-        ? getString("vertical-tabs-show-native-tab-bar")
-        : getString("vertical-tabs-hide-native-tab-bar"),
-      action: () => toggleNativeTabBar(doc),
     },
     {
       divider: true,

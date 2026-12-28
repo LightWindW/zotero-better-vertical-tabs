@@ -18,7 +18,7 @@ pref("verticalTabs.tabHeight", "loose");
 // prettier-ignore
 pref("verticalTabs.subtitleFields", "lastRead,firstAuthorLastName,journalShort");
 pref("verticalTabs.enableBlur", false);
-pref("verticalTabs.nativeTabBarHidden", false);
+pref("verticalTabs.nativeTabBarHidden", true);
 pref("verticalTabs.autoExpand", true);
 pref("verticalTabs.autoExpandEmbedded", false);
 pref("verticalTabs.applyExpandCollapseAnimation", true);

@@ -2,6 +2,7 @@ import { dispatchVtEvent } from "../core/events";
 import {
   getActiveLibraryDragTabId,
   isInternalVtDrag,
+  isLibraryEntryDrag,
   isLibraryTabDrag,
 } from "./dropTarget";
 import {
@@ -245,6 +246,15 @@ export function initMainPaneDrop(doc: Document): void {
   };
 
   state.onDragEnter = (e: DragEvent) => {
+    // A library-level row from the main pane auto-expands a floating sidebar,
+    // but its previews/drop are owned exclusively by libraryTabDrop (only the
+    // library-tabs section accepts it; no item previews / no "New Category").
+    if (isLibraryEntryDrag(e.dataTransfer)) {
+      e.preventDefault();
+      state.dragEnterCount++;
+      handleDragEnter(state, doc);
+      return;
+    }
     if (
       isInternalVtDrag(e.dataTransfer) ||
       isLibraryTabDrag(e.dataTransfer) ||
@@ -259,11 +269,12 @@ export function initMainPaneDrop(doc: Document): void {
 
   state.onDragOver = (e: DragEvent) => {
     if (
+      isLibraryEntryDrag(e.dataTransfer) ||
       isInternalVtDrag(e.dataTransfer) ||
       isLibraryTabDrag(e.dataTransfer) ||
       getActiveLibraryDragTabId(doc)
     ) {
-      // Internal / tab-bar drags are handled by their own listeners.
+      // Internal / tab-bar / library-entry drags are handled by their own listeners.
       return;
     }
     handleDragOver(state, doc, e);
@@ -279,6 +290,7 @@ export function initMainPaneDrop(doc: Document): void {
 
   state.onDrop = (e: DragEvent) => {
     if (
+      isLibraryEntryDrag(e.dataTransfer) ||
       isInternalVtDrag(e.dataTransfer) ||
       isLibraryTabDrag(e.dataTransfer) ||
       getActiveLibraryDragTabId(doc)

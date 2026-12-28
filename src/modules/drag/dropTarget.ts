@@ -7,7 +7,10 @@
  * per-element handlers or the external preview in externalDropPreview.ts.
  */
 
-import { LIBRARY_TRANSFER_TYPE } from "../sidebar/libraryTabsSection";
+import {
+  LIBRARY_ENTRY_TRANSFER_TYPE,
+  LIBRARY_TRANSFER_TYPE,
+} from "../sidebar/libraryTabsSection";
 
 export const VT_DRAG_MIME_TYPE = "application/x-better-vertical-tabs";
 /** Document key holding the tab id of an in-progress VT library-tab drag. */
@@ -23,6 +26,11 @@ export function getActiveLibraryDragTabId(doc: Document): string | null {
 /** Native Zotero 11 tab-bar drag MIME types (library or item tabs). */
 const NATIVE_TAB_TRANSFER_TYPES = ["zotero/tab", "zotero/pinned-tab"];
 
+/** True for a library-level row dragged from the main-pane collection tree. */
+export function isLibraryEntryDrag(dataTransfer: DataTransfer | null): boolean {
+  return dataTransfer?.types?.includes(LIBRARY_ENTRY_TRANSFER_TYPE) ?? false;
+}
+
 /** True for a VT library-tab drag or a native Zotero tab-bar drag. */
 export function isLibraryTabDrag(dataTransfer: DataTransfer | null): boolean {
   const types = dataTransfer?.types;
@@ -30,6 +38,7 @@ export function isLibraryTabDrag(dataTransfer: DataTransfer | null): boolean {
   const list = Array.from(types);
   return (
     list.includes(LIBRARY_TRANSFER_TYPE) ||
+    list.includes(LIBRARY_ENTRY_TRANSFER_TYPE) ||
     list.some((type) => NATIVE_TAB_TRANSFER_TYPES.includes(type))
   );
 }

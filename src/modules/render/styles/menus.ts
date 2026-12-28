@@ -147,6 +147,10 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
         color: #A2A2A2;
       }
 
+      #${SIDEBAR_ID} .vertical-tabs-more-btn {
+        color: #A2A2A2;
+      }
+
       #${SIDEBAR_ID} {
         background: var(--material-sidepane, #2a2a2a);
         border-right-color: #555;
@@ -169,6 +173,10 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
 
       #${SIDEBAR_ID} .vertical-tabs-pin-btn:hover {
         background: var(--material-button-hover, rgba(255, 255, 255, 0.08));
+      }
+
+      #${SIDEBAR_ID} .vertical-tabs-home-btn {
+        background: #303030;
       }
 
       #${SIDEBAR_ID} .vertical-tabs-category-header:hover,

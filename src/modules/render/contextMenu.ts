@@ -63,6 +63,7 @@ import { getPopupStyleSheet } from "./popupStyleUtils";
 import { promptCategoryName } from "../ui/categoryNameDialog";
 import { promptEditExtra } from "../ui/editExtraDialog";
 import { createEl } from "./dom";
+import { canCloseLibraryTab, isLibraryTabId } from "../utils/libraryTabs";
 
 /**
  * Play the row exit animation, then commit the native tab close(s).
@@ -98,7 +99,7 @@ export function closeTabsAnimated(doc: Document, tabIds: string[]): void {
 // ── Item right-click context menu ──
 
 interface MenuShell {
-  addItem: (label: string, action: () => void) => void;
+  addItem: (label: string, action: () => void, disabled?: boolean) => void;
   addDivider: () => void;
   /** Append to the document, clamp inside the window, animate open, and wire
    *  the outside-mousedown closer. */
@@ -135,18 +136,28 @@ function createMenuShell(doc: Document, x: number, y: number): MenuShell {
   // callbacks only ever run after open(), so this is always the real token.
   let menuToken: object = {};
 
-  const addItem = (label: string, action: () => void): void => {
+  const addItem = (
+    label: string,
+    action: () => void,
+    disabled = false,
+  ): void => {
     const el = createEl(doc, "div");
     el.textContent = label;
     el.style.cssText =
       "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
-    el.addEventListener("mouseenter", () => {
-      el.style.background = mc.hoverBg;
-    });
-    el.addEventListener("mouseleave", () => {
-      el.style.background = "";
-    });
+    if (disabled) {
+      el.style.opacity = "0.45";
+      el.style.pointerEvents = "none";
+    } else {
+      el.addEventListener("mouseenter", () => {
+        el.style.background = mc.hoverBg;
+      });
+      el.addEventListener("mouseleave", () => {
+        el.style.background = "";
+      });
+    }
     el.addEventListener("click", () => {
+      if (disabled) return;
       // After a menu action VT stays open — nothing is scheduled here. It
       // remains protected until the pointer returns to VT, then normal
       // leave-collapse behavior resumes.
@@ -211,6 +222,45 @@ function createMenuShell(doc: Document, x: number, y: number): MenuShell {
   };
 
   return { addItem, addDivider, open };
+}
+
+/**
+ * Right-click menu for a library-tab row in the upper sidebar section.
+ * Reuses the exact same popup shell (position, clamping, open/close animation,
+ * outside-click and hover-lock behavior) as normal tab rows.
+ */
+export function showLibraryTabContextMenu(
+  doc: Document,
+  tabId: string,
+  x: number,
+  y: number,
+  row: HTMLElement,
+): void {
+  lockSidebarHoverForContextMenu(doc, row);
+  suppressCard(doc);
+
+  const ztabs = getZoteroTabs(doc) as any;
+  const internal = (ztabs?._tabs as any[] | undefined) ?? [];
+  const libraryCount = internal.filter((tab) =>
+    isLibraryTabId(ztabs, String(tab?.id ?? "")),
+  ).length;
+  const closable = canCloseLibraryTab(ztabs, tabId, libraryCount);
+  const { addItem, open } = createMenuShell(doc, x, y);
+  addItem(
+    getString("vertical-tabs-close-tab"),
+    () => {
+      if (!canCloseLibraryTab(ztabs, tabId, libraryCount)) return;
+      try {
+        ztabs.close(tabId);
+      } catch (error) {
+        Zotero.logError(
+          new Error(`[BVT] Failed to close library tab: ${String(error)}`),
+        );
+      }
+    },
+    !closable,
+  );
+  open();
 }
 
 export function showItemContextMenu(
