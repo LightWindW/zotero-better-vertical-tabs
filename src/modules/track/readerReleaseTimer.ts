@@ -5,7 +5,11 @@
 import { config } from "../../../package.json";
 import { getBoolPref, getIntPref } from "../../utils/prefs";
 import { createPeriodicTask } from "./periodicTask";
-import { getOpenedPDFs, getSelectedTabId } from "./itemTracker";
+import {
+  getMainWindows,
+  getOpenedPDFs,
+  getSelectedTabId,
+} from "./itemTracker";
 import {
   isReaderLoaded,
   isReaderReleased,
@@ -29,18 +33,21 @@ export function runReaderRelease(): void {
 
   const minutes = getReleaseReaderMinutes();
   const cutoff = Date.now() - minutes * 60 * 1000;
-  const selectedTabId = getSelectedTabId();
 
-  const pdfs = getOpenedPDFs();
-  for (const pdf of pdfs) {
-    if (!pdf.tabId) continue;
-    if (pdf.tabId === selectedTabId) continue;
-    if (!pdf.type?.startsWith("reader")) continue;
-    if (isReaderReleased(pdf.tabId)) continue;
-    if (!isReaderLoaded(pdf.tabId)) continue;
-    if (pdf.openedAt >= cutoff) continue;
+  for (const win of getMainWindows()) {
+    const doc = win.document;
+    const selectedTabId = getSelectedTabId(doc);
+    const pdfs = getOpenedPDFs(doc);
+    for (const pdf of pdfs) {
+      if (!pdf.tabId) continue;
+      if (pdf.tabId === selectedTabId) continue;
+      if (!pdf.type?.startsWith("reader")) continue;
+      if (isReaderReleased(pdf.tabId)) continue;
+      if (!isReaderLoaded(pdf.tabId)) continue;
+      if (pdf.openedAt >= cutoff) continue;
 
-    releaseReaderForTab(pdf.tabId);
+      releaseReaderForTab(pdf.tabId);
+    }
   }
 }
 

@@ -171,7 +171,7 @@ export async function prepareExternalDropData(
     (internalTabs ?? []).map((t) => String(t.id ?? "")).filter((id) => id),
   );
 
-  let currentData = getData();
+  let currentData = getData(doc);
   currentData = cleanStaleTabIds(currentData, liveTabIds);
   currentData = reconcileUncategorizedOrder(
     currentData,

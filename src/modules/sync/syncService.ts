@@ -275,7 +275,8 @@ async function collectLocalDocument(
   state: LocalSyncState,
 ): Promise<SyncDocument> {
   const now = Date.now();
-  const data = getData();
+  const primaryDoc = getMainWindows()[0]?.document;
+  const data = getData(primaryDoc);
   const categories: SyncCategoryRecord[] = data.categories.map((category) => ({
     id: category.id,
     name: category.name,
@@ -311,7 +312,7 @@ async function collectLocalDocument(
 
   const tabsByItemId = new Map<number, SyncTabRecord>();
   let nextUncategorizedOrder = data.uncategorizedOrder.length;
-  for (const pdf of getOpenedPDFs()) {
+  for (const pdf of getOpenedPDFs(primaryDoc)) {
     const location = categoryForTab.get(pdf.tabId);
     const uncategorizedIndex = data.uncategorizedOrder.indexOf(pdf.tabId);
     const itemId = pdf.itemId || itemIdByTabId.get(pdf.tabId) || 0;
@@ -624,8 +625,9 @@ async function applyMergedDocument(
   retryFiguresOnly = false,
 ): Promise<void> {
   applyingSync++;
+  const targetDoc = doc ?? getMainWindows()[0]?.document;
   try {
-    const oldData = getData();
+    const oldData = getData(targetDoc);
     const baselineById = new Map(
       state.baseline.tabs.map((record) => [record.id, record]),
     );
@@ -633,7 +635,7 @@ async function applyMergedDocument(
       merged.tabs.map((record) => [record.id, record]),
     );
     const closedTabIds = new Set<string>();
-    const livePdfs = getOpenedPDFs();
+    const livePdfs = getOpenedPDFs(targetDoc);
     for (const pdf of livePdfs) {
       const id = syncTabId(pdf.itemId);
       const record = mergedTabs.get(id);
@@ -648,9 +650,9 @@ async function applyMergedDocument(
       if (shouldClose) closedTabIds.add(pdf.tabId);
     }
     if (closedTabIds.size) {
-      const tabs = getZoteroTabs(doc);
+      const tabs = getZoteroTabs(targetDoc);
       tabs?.close([...closedTabIds]);
-      removeTabsFromTrackingSilently([...closedTabIds]);
+      removeTabsFromTrackingSilently([...closedTabIds], targetDoc);
     }
 
     const activeCategories = merged.categories
@@ -666,13 +668,15 @@ async function applyMergedDocument(
         (record.categoryId !== null || shouldSyncUncategorized()),
     );
     for (const record of activeTabRecords) {
-      if (getOpenedPDFs().some((pdf) => pdf.itemId === record.itemId)) continue;
+      if (getOpenedPDFs(targetDoc).some((pdf) => pdf.itemId === record.itemId))
+        continue;
       try {
         const item = (await Zotero.Items.getAsync(record.itemId)) || undefined;
         if (item) {
           await openItemAsNewTab(item, {
             lazy: true,
             openInBackground: true,
+            doc: targetDoc,
           });
         }
       } catch (error) {
@@ -697,7 +701,7 @@ async function applyMergedDocument(
     const categoriesById = new Map(
       categories.map((category) => [category.id, category]),
     );
-    const pdfs = getOpenedPDFs();
+    const pdfs = getOpenedPDFs(targetDoc);
     const pdfByItemId = new Map<number, (typeof pdfs)[number]>();
     for (const pdf of pdfs) {
       if (!pdfByItemId.has(pdf.itemId)) pdfByItemId.set(pdf.itemId, pdf);

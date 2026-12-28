@@ -306,7 +306,7 @@ export function handleItemDrop(doc: Document, options: ItemDropOptions): void {
       before: single.before,
     });
   } else {
-    const byTab = getOpenedPDFs().find((p) => p.tabId === options.dragData);
+    const byTab = getOpenedPDFs(doc).find((p) => p.tabId === options.dragData);
     dispatchVtEvent(
       options.assignEventTarget ?? options.eventTarget,
       "vertical-tabs:assign-item",

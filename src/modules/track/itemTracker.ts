@@ -3,7 +3,6 @@ import { dispatchVtEvent } from "../core/events";
 import { getItemDisplayTitle } from "../utils/itemTitle";
 import {
   clearReleasedReaderState,
-  dispatchReaderLoadingEvent,
   markReaderRestored,
   restoreReaderForTab,
   waitForReaderLoaded,
@@ -46,9 +45,127 @@ function vtLog(msg: string): void {
 
 let _notifierID: string | null = null;
 let _itemNotifierID: string | null = null;
-let _openedPDFs: OpenedPDF[] = [];
-let _selectedTabId = "";
-let _startupRestoreDone = false;
+
+/**
+ * Zotero 11 multi-window: open tabs, selection and startup-restore progress
+ * belong to ONE main window. Keyed by Document (stable per window and shared
+ * with every DOM/event caller); created lazily so startup scans work before
+ * or without startTracking().
+ */
+interface TrackerWindowState {
+  doc: Document;
+  openedPDFs: OpenedPDF[];
+  selectedTabId: string;
+  startupRestoreDone: boolean;
+  pendingClosedTabIds: Set<string>;
+  syncTabOrderTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const _windowStates = new Map<Document, TrackerWindowState>();
+const _trackingDocs = new Set<Document>();
+
+const WINDOW_ID_FALLBACK_KEY = "__vtFallbackWindowID";
+let _fallbackWindowIDCounter = 0;
+
+/** Stable identifier of a main window (`Zotero_Tabs.windowID` on Zotero 11+). */
+export function getWindowID(win: Window): string {
+  const rawWindowID = (win as any)?.Zotero_Tabs?.windowID;
+  if (typeof rawWindowID === "string" && rawWindowID) {
+    return rawWindowID;
+  }
+  const anyWin = win as unknown as Record<string, unknown>;
+  if (typeof anyWin[WINDOW_ID_FALLBACK_KEY] !== "string") {
+    _fallbackWindowIDCounter += 1;
+    anyWin[WINDOW_ID_FALLBACK_KEY] = `win-fallback-${Date.now()}-${_fallbackWindowIDCounter}`;
+  }
+  return anyWin[WINDOW_ID_FALLBACK_KEY] as string;
+}
+
+function resolveTargetDoc(
+  target?: Document | Window | null,
+): Document | undefined {
+  if (!target) return getMainWindows()[0]?.document;
+  if ((target as Document).nodeType !== 9) {
+    const doc = (target as Window).document;
+    if (doc) return doc;
+  }
+  return target as Document;
+}
+
+function getWindowState(doc: Document): TrackerWindowState {
+  let state = _windowStates.get(doc);
+  if (!state) {
+    state = {
+      doc,
+      openedPDFs: [],
+      selectedTabId: "",
+      startupRestoreDone: false,
+      pendingClosedTabIds: new Set<string>(),
+      syncTabOrderTimer: null,
+    };
+    _windowStates.set(doc, state);
+  }
+  return state;
+}
+
+function getTargetStates(doc?: Document): TrackerWindowState[] {
+  if (doc) return [getWindowState(doc)];
+  if (_windowStates.size > 0) return Array.from(_windowStates.values());
+  const fallbackDoc = getMainWindows()[0]?.document;
+  return fallbackDoc ? [getWindowState(fallbackDoc)] : [];
+}
+
+function getAllLiveOpenTabIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const win of getMainWindows()) {
+    for (const id of getLiveOpenTabIds(win.document)) ids.add(id);
+  }
+  return ids;
+}
+
+/** Find the document of the window that owns a given tab ID. */
+export function getDocForTabId(tabId: string): Document | undefined {
+  if (!tabId) return undefined;
+  for (const [doc, state] of _windowStates) {
+    if (state.openedPDFs.some((p) => p.tabId === tabId)) return doc;
+  }
+  for (const win of getMainWindows()) {
+    const internal = (win as any)?.Zotero_Tabs?._tabs as any[] | undefined;
+    if (internal?.some((t) => String(t.id ?? "") === tabId)) return win.document;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve which main window a Zotero tab notifier event belongs to.
+ * Zotero 11 attaches `{ [tabId]: { windowID } }` in extraData; fall back to
+ * tracked ownership / live _tabs scans for older versions and mocks.
+ */
+function resolveDocForTabEvent(
+  tabId: string,
+  extraData?: Record<string, any>,
+): Document | undefined {
+  const wins = getMainWindows();
+  const windowID = extraData?.[tabId]?.windowID as string | undefined;
+  if (windowID) {
+    const byWindowID = wins.find(
+      (w) => (w as any).Zotero_Tabs?.windowID === windowID,
+    );
+    if (byWindowID) return byWindowID.document;
+    // Explicit windowID belongs to an unknown/closing window: never fall back
+    // to another window and accidentally mutate its sidebar state.
+    return undefined;
+  }
+  for (const [doc, state] of _windowStates) {
+    if (state.openedPDFs.some((p) => p.tabId === tabId)) return doc;
+  }
+  for (const win of wins) {
+    const internal = (win as any)?.Zotero_Tabs?._tabs as any[] | undefined;
+    if (internal?.some((t) => String(t.id ?? "") === tabId)) return win.document;
+  }
+  return wins[0]?.document;
+}
+
 let _lastReadTimes: Record<string, number> = {};
 let _lastReadItemIds: Record<string, number> = {};
 let _itemReadTimes: Record<string, number> = {};
@@ -65,8 +182,7 @@ let _startupItemReadTimes = new Map<
 let _saveLastReadTimesTimer: ReturnType<typeof setTimeout> | null = null;
 const SAVE_LAST_READ_TIMES_DELAY_MS = 1000;
 
-/** Tab IDs that received a "close" notifier but may be transiently recreated. */
-const _pendingClosedTabIds = new Set<string>();
+/** Tab IDs close-flush timer (pending sets live per window in _windowStates). */
 let _pendingClosedFlushTimer: ReturnType<typeof setTimeout> | null = null;
 const PENDING_CLOSED_FLUSH_DELAY_MS = 100;
 
@@ -99,9 +215,8 @@ export function getMainWindows(): Window[] {
   return Zotero.getMainWindows();
 }
 
-export function markStartupRestoreDone(): void {
-  _startupRestoreDone = true;
-  const liveTabIds = new Set(getLiveOpenTabIds());
+export function markStartupRestoreDone(doc?: Document): void {
+  const liveTabIds = getAllLiveOpenTabIds();
   for (const tabId of Object.keys(_lastReadTimes)) {
     if (liveTabIds.has(tabId)) continue;
     forgetTabTime(tabId);
@@ -111,15 +226,18 @@ export function markStartupRestoreDone(): void {
   // the initial-time persistence was added). During startup handleTabAdded
   // deliberately keeps such timestamps provisional so they cannot overwrite
   // an old timestamp that is still waiting to be migrated by itemId.
-  for (const pdf of _openedPDFs) {
-    if (!liveTabIds.has(pdf.tabId)) continue;
-    const storedTime = Math.max(
-      _lastReadTimes[pdf.tabId] ?? 0,
-      _itemReadTimes[pdf.itemId] ?? 0,
-    );
-    const time = storedTime || pdf.openedAt || Date.now();
-    pdf.openedAt = time;
-    rememberLastReadTime(pdf.tabId, pdf.itemId, time);
+  for (const state of getTargetStates(doc)) {
+    state.startupRestoreDone = true;
+    for (const pdf of state.openedPDFs) {
+      if (!liveTabIds.has(pdf.tabId)) continue;
+      const storedTime = Math.max(
+        _lastReadTimes[pdf.tabId] ?? 0,
+        _itemReadTimes[pdf.itemId] ?? 0,
+      );
+      const time = storedTime || pdf.openedAt || Date.now();
+      pdf.openedAt = time;
+      rememberLastReadTime(pdf.tabId, pdf.itemId, time);
+    }
   }
   // Keep itemReadTimes across the startup boundary. Zotero can restore a tab
   // after this point; deleting an item record here made that late tab look
@@ -195,6 +313,11 @@ export function loadStartupReadTimeCandidates(data: VerticalTabsData): void {
   }
   const candidates = new Map<number, Array<{ tabId: string; time: number }>>();
   const seenTabIds = new Set<string>();
+  // Seed with candidates already collected from other windows (multi-window
+  // startup calls this once per window's restored data).
+  for (const list of _startupItemReadTimes.values()) {
+    for (const item of list) seenTabIds.add(item.tabId);
+  }
   const add = (itemId: number | undefined, tabId: string | undefined) => {
     if (!itemId || !tabId || seenTabIds.has(tabId)) return;
     const time = data.lastReadTimes?.[tabId];
@@ -222,7 +345,11 @@ export function loadStartupReadTimeCandidates(data: VerticalTabsData): void {
     add(data.uncategorizedItemIds[i], data.uncategorizedOrder[i]);
   }
 
-  _startupItemReadTimes = candidates;
+  for (const [itemId, list] of candidates) {
+    const existing = _startupItemReadTimes.get(itemId);
+    if (existing) existing.push(...list);
+    else _startupItemReadTimes.set(itemId, list);
+  }
   // Keep legacy tab-keyed values until the data store can associate them with
   // a live item. A delayed Zotero restore may provide that association after
   // this scan; deleting them here would make recovery impossible.
@@ -289,10 +416,12 @@ export function setLastReadTime(tabId: string, time: number): void {
     // merge-max 语义一致）；所有调用方传入的时间都 ≥ 已存值，故与原来的直接
     // 赋值等价，只是不再散落成三处手工同步。
     rememberLastReadTime(tabId, itemId, time);
-    for (const pdf of _openedPDFs) {
-      if (pdf.itemId !== itemId) continue;
-      pdf.openedAt = time;
-      _lastReadTimes[pdf.tabId] = time;
+    for (const state of _windowStates.values()) {
+      for (const pdf of state.openedPDFs) {
+        if (pdf.itemId !== itemId) continue;
+        pdf.openedAt = time;
+        _lastReadTimes[pdf.tabId] = time;
+      }
     }
   } else {
     _lastReadTimes[tabId] = time;
@@ -300,10 +429,17 @@ export function setLastReadTime(tabId: string, time: number): void {
   debouncedSaveLastReadTimes();
 }
 
+function isItemOpenInAnyWindow(itemId: number): boolean {
+  for (const state of _windowStates.values()) {
+    if (state.openedPDFs.some((pdf) => pdf.itemId === itemId)) return true;
+  }
+  return false;
+}
+
 function forgetClosedTabTime(tabId: string): void {
   const itemId = _lastReadItemIds[tabId];
   forgetTabTime(tabId);
-  if (!itemId || _openedPDFs.some((pdf) => pdf.itemId === itemId)) return;
+  if (!itemId || isItemOpenInAnyWindow(itemId)) return;
   delete _itemReadTimes[itemId];
   _startupItemReadTimes.delete(itemId);
   for (const [id, storedItemId] of Object.entries(_lastReadItemIds)) {
@@ -341,42 +477,49 @@ export function removeLastReadTime(tabId: string): void {
  * lastReadTimes are cleaned here and written through the shared 1s debounce, so
  * a whole batch (close-others can be many tabs) ends up as one disk write.
  */
-export function removeTabsFromTrackingSilently(tabIds: string[]): void {
+export function removeTabsFromTrackingSilently(
+  tabIds: string[],
+  doc?: Document,
+): void {
   let removedAny = false;
-  for (const tabId of tabIds) {
-    _pendingClosedTabIds.delete(tabId);
-    const beforeLength = _openedPDFs.length;
-    _openedPDFs = _openedPDFs.filter((pdf) => pdf.tabId !== tabId);
-    if (_openedPDFs.length !== beforeLength) {
-      forgetClosedTabTime(tabId);
-      removedAny = true;
+  for (const state of getTargetStates(doc)) {
+    for (const tabId of tabIds) {
+      state.pendingClosedTabIds.delete(tabId);
+      const beforeLength = state.openedPDFs.length;
+      state.openedPDFs = state.openedPDFs.filter((pdf) => pdf.tabId !== tabId);
+      if (state.openedPDFs.length !== beforeLength) {
+        forgetClosedTabTime(tabId);
+        removedAny = true;
+      }
     }
   }
   if (removedAny) {
     // One debounced write for the whole batch (close-others can be many tabs);
     // stopTracking() force-flushes it on shutdown/unload.
     debouncedSaveLastReadTimes();
-    dispatchPDFsChanged();
+    dispatchPDFsChanged(doc);
   }
 }
 
-export function applyLastReadTimesToOpenedPDFs(): void {
-  let changed = false;
-  for (const pdf of _openedPDFs) {
-    const time = Math.max(
-      _itemReadTimes[pdf.itemId] ?? 0,
-      _lastReadTimes[pdf.tabId] ?? 0,
-    );
-    if (time === 0) continue;
-    if (time !== undefined && time !== pdf.openedAt) {
-      pdf.openedAt = time;
-      _lastReadTimes[pdf.tabId] = time;
-      _lastReadItemIds[pdf.tabId] = pdf.itemId;
-      changed = true;
+export function applyLastReadTimesToOpenedPDFs(doc?: Document): void {
+  for (const state of getTargetStates(doc)) {
+    let stateChanged = false;
+    for (const pdf of state.openedPDFs) {
+      const time = Math.max(
+        _itemReadTimes[pdf.itemId] ?? 0,
+        _lastReadTimes[pdf.tabId] ?? 0,
+      );
+      if (time === 0) continue;
+      if (time !== undefined && time !== pdf.openedAt) {
+        pdf.openedAt = time;
+        _lastReadTimes[pdf.tabId] = time;
+        _lastReadItemIds[pdf.tabId] = pdf.itemId;
+        stateChanged = true;
+      }
     }
-  }
-  if (changed) {
-    dispatchPDFsChanged();
+    if (stateChanged) {
+      dispatchPDFsChanged(state.doc);
+    }
   }
 }
 
@@ -385,10 +528,14 @@ export function applyLastReadTimesToOpenedPDFs(): void {
  * completed. These are the only tabs eligible for category/order restore on
  * Zotero restart.
  */
-export function getNonNewLiveEntries(): ItemTabEntry[] {
-  return _openedPDFs
-    .filter((pdf) => !pdf.isNew)
-    .map((pdf) => ({ itemId: pdf.itemId, tabId: pdf.tabId }));
+export function getNonNewLiveEntries(doc?: Document): ItemTabEntry[] {
+  const result: ItemTabEntry[] = [];
+  for (const state of getTargetStates(doc)) {
+    for (const pdf of state.openedPDFs) {
+      if (!pdf.isNew) result.push({ itemId: pdf.itemId, tabId: pdf.tabId });
+    }
+  }
+  return result;
 }
 
 /**
@@ -399,8 +546,14 @@ export function getZoteroTabs(
   doc?: Document,
 ): _ZoteroTypes.Zotero_Tabs | undefined {
   const winFromDoc = doc?.defaultView as _ZoteroTypes.MainWindow | undefined;
-  if (winFromDoc && winFromDoc.Zotero_Tabs) {
+  if (winFromDoc?.Zotero_Tabs) {
     return winFromDoc.Zotero_Tabs;
+  }
+  if (doc) {
+    const matched = Zotero.getMainWindows().find((w) => w.document === doc) as
+      | _ZoteroTypes.MainWindow
+      | undefined;
+    if (matched?.Zotero_Tabs) return matched.Zotero_Tabs;
   }
   const win = Zotero.getMainWindows()[0] as _ZoteroTypes.MainWindow | undefined;
   return win?.Zotero_Tabs;
@@ -447,7 +600,10 @@ export function getLiveUncategorizedEntries(
       // ignore
     }
     if (!itemId) {
-      const pdf = _openedPDFs.find((p) => p.tabId === tabId);
+      const targetDoc = doc ?? getMainWindows()[0]?.document;
+      const pdf = targetDoc
+        ? _windowStates.get(targetDoc)?.openedPDFs.find((p) => p.tabId === tabId)
+        : undefined;
       itemId = pdf?.itemId ?? 0;
     }
 
@@ -458,7 +614,11 @@ export function getLiveUncategorizedEntries(
   return result;
 }
 
-export function dispatchPDFsChanged(): void {
+export function dispatchPDFsChanged(doc?: Document): void {
+  if (doc) {
+    dispatchVtEvent(doc, "vertical-tabs:pdfs-changed");
+    return;
+  }
   for (const win of getMainWindows()) {
     dispatchVtEvent(win.document, "vertical-tabs:pdfs-changed");
   }
@@ -468,7 +628,14 @@ export function dispatchPDFsChanged(): void {
  * Lightweight tab-selection event: only the active-row highlight (and the
  * selected row's relative-time label) need updating — no full list rebuild.
  */
-export function dispatchActiveTabChanged(tabId: string): void {
+export function dispatchActiveTabChanged(
+  tabId: string,
+  doc?: Document,
+): void {
+  if (doc) {
+    dispatchVtEvent(doc, "vertical-tabs:active-changed", { tabId });
+    return;
+  }
   for (const win of getMainWindows()) {
     dispatchVtEvent(win.document, "vertical-tabs:active-changed", { tabId });
   }
@@ -486,34 +653,48 @@ export function dispatchTimeTick(): void {
   }
 }
 
-function getSelectedTabIdFromTabs(): string {
-  const ztabs = getZoteroTabs();
+function getSelectedTabIdFromTabs(doc?: Document): string {
+  const ztabs = getZoteroTabs(doc);
   if (!ztabs) return "";
   const ztAny = ztabs as unknown as Record<string, unknown>;
   return typeof ztAny.selectedID === "string" ? ztAny.selectedID : "";
 }
 
-export function syncSelectedTabId(): boolean {
-  const prev = _selectedTabId;
-  const selected = getSelectedTabIdFromTabs();
+export function syncSelectedTabId(doc?: Document): boolean {
+  const targetDoc = doc ?? getMainWindows()[0]?.document;
+  if (!targetDoc) return false;
+  const state = getWindowState(targetDoc);
+  const prev = state.selectedTabId;
+  const selected = getSelectedTabIdFromTabs(targetDoc);
   if (selected) {
-    _selectedTabId = selected;
+    state.selectedTabId = selected;
   }
-  return _selectedTabId !== prev;
+  return state.selectedTabId !== prev;
 }
 
-function updateOpenedAtForTab(tabId: string): void {
-  const pdf = _openedPDFs.find((p) => p.tabId === tabId);
+function updateOpenedAtForTab(tabId: string, state: TrackerWindowState): void {
+  const pdf = state.openedPDFs.find((p) => p.tabId === tabId);
   if (!pdf) return;
   const now = Date.now();
   pdf.openedAt = now;
   setLastReadTime(tabId, now);
 }
 
-async function handleTabAdded(tabId: string): Promise<void> {
+async function handleTabAdded(
+  tabId: string,
+  targetDoc?: Document,
+): Promise<void> {
   if (!tabId || tabId === "undefined") return;
-  const ztabs = getZoteroTabs();
-  const tabInfo = ztabs?.getTabInfo(tabId);
+  const doc = targetDoc ?? getMainWindows()[0]?.document;
+  if (!doc) return;
+  const state = getWindowState(doc);
+  const ztabs = getZoteroTabs(doc);
+  let tabInfo: ReturnType<NonNullable<typeof ztabs>["getTabInfo"]> | undefined;
+  try {
+    tabInfo = ztabs?.getTabInfo(tabId);
+  } catch {
+    tabInfo = undefined;
+  }
   if (!tabInfo) return;
 
   // Track all tab types: reader (PDF), note, etc.
@@ -536,7 +717,14 @@ async function handleTabAdded(tabId: string): Promise<void> {
 
   if (!itemId) return;
 
-  if (_openedPDFs.some((pdf) => pdf.tabId === tabId)) return;
+  const existingPdf = state.openedPDFs.find((pdf) => pdf.tabId === tabId);
+  if (existingPdf) {
+    if (tabInfo.type && existingPdf.type !== tabInfo.type) {
+      existingPdf.type = tabInfo.type;
+      dispatchPDFsChanged(doc);
+    }
+    return;
+  }
 
   let parentItemId: number | undefined;
   let parentItemType: string | undefined;
@@ -575,7 +763,7 @@ async function handleTabAdded(tabId: string): Promise<void> {
     candidateTime ?? 0,
   );
   const openedAt = time || Date.now();
-  _openedPDFs.push({
+  state.openedPDFs.push({
     itemId,
     parentItemId,
     parentItemType,
@@ -583,13 +771,11 @@ async function handleTabAdded(tabId: string): Promise<void> {
     type: tabInfo.type,
     title,
     openedAt,
-    isNew: _startupRestoreDone,
+    isNew: state.startupRestoreDone,
     readerReleased: false,
   });
-  if (_startupRestoreDone) {
-    for (const win of getMainWindows()) {
-      dispatchVtEvent(win.document, "vertical-tabs:sync-local-change");
-    }
+  if (state.startupRestoreDone) {
+    dispatchVtEvent(doc, "vertical-tabs:sync-local-change");
   }
   // Genuinely new tab (opened after startup restore completed): persist its
   // initial time right away. Otherwise a tab the user never selects again
@@ -601,11 +787,11 @@ async function handleTabAdded(tabId: string): Promise<void> {
     // Migrate a restored tab's timestamp to Zotero's new tabId immediately;
     // this also protects it from a later startup cleanup/persist pass.
     setLastReadTime(tabId, time);
-  } else if (time === 0 && _startupRestoreDone) {
+  } else if (time === 0 && state.startupRestoreDone) {
     setLastReadTime(tabId, openedAt);
   }
 
-  dispatchPDFsChanged();
+  dispatchPDFsChanged(doc);
 
   // For reader tabs, the reader loads asynchronously. Show the loaded
   // indicator immediately when initialization starts, and re-render once it
@@ -616,20 +802,18 @@ async function handleTabAdded(tabId: string): Promise<void> {
     tabInfo.type?.startsWith("reader") &&
     tabInfo.type !== "reader-unloaded"
   ) {
-    dispatchReaderLoadingEvent(tabId);
+    dispatchVtEvent(doc, "vertical-tabs:reader-loading", { tabId });
     waitForReaderLoaded(tabId, 15000).then((loaded) => {
       if (loaded) {
-        for (const win of getMainWindows()) {
-          dispatchVtEvent(win.document, "vertical-tabs:reader-restored", {
-            tabId,
-          });
-        }
+        dispatchVtEvent(doc, "vertical-tabs:reader-restored", {
+          tabId,
+        });
       }
     });
   }
 }
 
-function handleTabClosed(tabId: string): void {
+function handleTabClosed(tabId: string, doc: Document): void {
   // A released reader that is closed must not stay in the released set,
   // otherwise its tabId could be matched by isReaderLoaded later.
   markReaderRestored(tabId);
@@ -638,7 +822,7 @@ function handleTabClosed(tabId: string): void {
 
   // Defer the actual removal to filter out transient close/add cycles
   // produced by Zotero.Reader.open() or internal tab rebuilds.
-  _pendingClosedTabIds.add(tabId);
+  getWindowState(doc).pendingClosedTabIds.add(tabId);
   schedulePendingClosedFlush();
 }
 
@@ -651,171 +835,209 @@ function schedulePendingClosedFlush(): void {
 }
 
 function flushPendingClosedTabs(): void {
-  if (_pendingClosedTabIds.size === 0) return;
-  const liveTabIds = new Set(getLiveOpenTabIds());
-  for (const tabId of Array.from(_pendingClosedTabIds)) {
-    if (liveTabIds.has(tabId)) {
-      // The tab was recreated; keep tracking it.
-      _pendingClosedTabIds.delete(tabId);
-    } else {
-      actuallyRemoveClosedTab(tabId);
-    }
-  }
-}
-
-function actuallyRemoveClosedTab(tabId: string): void {
-  const beforeLength = _openedPDFs.length;
-  const closedPdf = _openedPDFs.find((pdf) => pdf.tabId === tabId);
-  _openedPDFs = _openedPDFs.filter((pdf) => pdf.tabId !== tabId);
-  _pendingClosedTabIds.delete(tabId);
-  if (_openedPDFs.length !== beforeLength) {
-    // Notify categoryManager to remove this closed tabId from categories.
-    for (const win of getMainWindows()) {
-      dispatchVtEvent(win.document, "vertical-tabs:tab-closed", {
-        tabId,
-        itemId: closedPdf?.itemId,
-      });
-      if (closedPdf) {
-        dispatchVtEvent(win.document, "vertical-tabs:sync-local-change", {
-          itemId: closedPdf.itemId,
-        });
+  for (const state of _windowStates.values()) {
+    if (state.pendingClosedTabIds.size === 0) continue;
+    // Only check THIS window's live tabs — a tab still open in another
+    // window must never keep a closed tab alive here (or vice versa).
+    const liveTabIds = new Set(getLiveOpenTabIds(state.doc));
+    for (const tabId of Array.from(state.pendingClosedTabIds)) {
+      if (liveTabIds.has(tabId)) {
+        // The tab was recreated; keep tracking it.
+        state.pendingClosedTabIds.delete(tabId);
+      } else {
+        actuallyRemoveClosedTab(state.doc, tabId);
       }
     }
-    removeLastReadTime(tabId);
-    dispatchPDFsChanged();
   }
 }
 
-export function startTracking(): void {
-  if (_notifierID) return;
+function actuallyRemoveClosedTab(doc: Document, tabId: string): void {
+  const state = getWindowState(doc);
+  const beforeLength = state.openedPDFs.length;
+  const closedPdf = state.openedPDFs.find((pdf) => pdf.tabId === tabId);
+  state.openedPDFs = state.openedPDFs.filter((pdf) => pdf.tabId !== tabId);
+  state.pendingClosedTabIds.delete(tabId);
+  if (state.openedPDFs.length !== beforeLength) {
+    // Notify ONLY this window's categoryManager to prune the closed tabId.
+    dispatchVtEvent(doc, "vertical-tabs:tab-closed", {
+      tabId,
+      itemId: closedPdf?.itemId,
+    });
+    if (closedPdf) {
+      dispatchVtEvent(doc, "vertical-tabs:sync-local-change", {
+        itemId: closedPdf.itemId,
+      });
+    }
+    removeLastReadTime(tabId);
+    dispatchPDFsChanged(doc);
+  }
+}
 
-  _notifierID = Zotero.Notifier.registerObserver(
-    {
-      notify: async (event, type, ids) => {
-        if (type !== "tab") return;
-        if (event === "add" || event === "open") {
-          for (const id of ids) {
-            setTimeout(() => {
-              void handleTabAdded(id as string);
-            }, 200);
-          }
-        } else if (event === "select") {
-          for (const id of ids) {
-            const tabId = String(id);
-            // The reading clock starts when a tab is LEFT: stamp the
-            // previously selected tab now so its "last read" aging begins at
-            // the moment the user switched away (while a tab is active its
-            // row time stays "刚刚" — see uiRenderer formatRowTime).
-            // Guarded to AFTER startup restore: session restore may emit
-            // selects (possibly batched ids) for tabs nobody is reading, and
-            // stamping them would reset every restored "last read" time to
-            // just-now — merge-max then lets now beat the migrated old time.
-            const prevTabId = _selectedTabId;
-            if (prevTabId && prevTabId !== tabId && _startupRestoreDone) {
-              updateOpenedAtForTab(prevTabId);
+export function startTracking(target?: Document | Window): void {
+  const targetDoc = resolveTargetDoc(target);
+  if (targetDoc) {
+    _trackingDocs.add(targetDoc);
+    getWindowState(targetDoc);
+  } else {
+    for (const win of getMainWindows()) {
+      _trackingDocs.add(win.document);
+      getWindowState(win.document);
+    }
+  }
+
+  if (!_notifierID) {
+    _notifierID = Zotero.Notifier.registerObserver(
+      {
+        notify: async (
+          event: string,
+          type,
+          ids,
+          extraData?: Record<string, any>,
+        ) => {
+          if (type !== "tab") return;
+          if (event === "add" || event === "open") {
+            for (const id of ids) {
+              const tabId = String(id);
+              const doc = resolveDocForTabEvent(tabId, extraData);
+              if (!doc) continue;
+              // Bind the owning window at notify time: a tab moved to another
+              // window within 200ms will be handled by that window's events.
+              setTimeout(() => {
+                void handleTabAdded(tabId, doc);
+              }, 200);
             }
-            _selectedTabId = tabId;
-            const pdf = _openedPDFs.find((p) => p.tabId === tabId);
-            if (pdf?.readerReleased) {
-              void restoreReaderForTab(tabId).then(() => {
-                dispatchPDFsChanged();
-              });
-            } else {
-              // For lazy reader tabs, selecting the tab triggers Zotero to load
-              // the reader. Show the loaded indicator immediately and refresh it
-              // once loading completes.
-              const tabInfo = getZoteroTabs()?.getTabInfo(tabId);
-              if (tabInfo?.type?.startsWith("reader")) {
-                dispatchReaderLoadingEvent(tabId);
-                waitForReaderLoaded(tabId, 15000).then((loaded) => {
-                  if (loaded) {
-                    if (pdf?.type === "reader-unloaded") {
-                      pdf.type = "reader";
-                    }
-                    for (const win of getMainWindows()) {
-                      dispatchVtEvent(
-                        win.document,
-                        "vertical-tabs:reader-restored",
-                        { tabId },
-                      );
-                    }
-                  }
-                });
+          } else if (event === "load") {
+            for (const id of ids) {
+              const tabId = String(id);
+              const doc = resolveDocForTabEvent(tabId, extraData);
+              if (!doc) continue;
+              const state = getWindowState(doc);
+              const pdf = state.openedPDFs.find((p) => p.tabId === tabId);
+              if (pdf) {
+                const info = getZoteroTabs(doc)?.getTabInfo(tabId);
+                if (info?.type) pdf.type = info.type;
+                else if (pdf.type === "reader-unloaded") pdf.type = "reader";
               }
-              // NOTE: no "entry" timestamp is written on select. The display
-              // layer forces the ACTIVE row to "刚刚" regardless of the stored
-              // time (formatRowTime), and the stored time only advances when
-              // the tab is LEFT (above). Writing now on entry was what reset
-              // startup-restored tabs to "刚刚" on every Zotero restart.
-              // Targeted highlight update instead of a full re-render: tab
-              // selection only moves the .active class and refreshes that
-              // row's relative-time label. (Previously dispatchPDFsChanged()
-              // rebuilt every row on every tab switch — O(N) Zotero API
-              // calls + DOM churn on the main thread, the main source of
-              // jank with many tabs open.)
-              dispatchActiveTabChanged(tabId);
+              dispatchVtEvent(doc, "vertical-tabs:reader-restored", { tabId });
+              dispatchPDFsChanged(doc);
+            }
+          } else if (event === "select") {
+            for (const id of ids) {
+              const tabId = String(id);
+              const doc = resolveDocForTabEvent(tabId, extraData);
+              if (!doc) continue;
+              const state = getWindowState(doc);
+              // The reading clock starts when a tab is LEFT. Use this window's
+              // previous selection and startup-restore flag only.
+              const prevTabId = state.selectedTabId;
+              if (
+                prevTabId &&
+                prevTabId !== tabId &&
+                state.startupRestoreDone
+              ) {
+                updateOpenedAtForTab(prevTabId, state);
+              }
+              state.selectedTabId = tabId;
+              const pdf = state.openedPDFs.find((p) => p.tabId === tabId);
+              if (pdf?.readerReleased) {
+                void restoreReaderForTab(tabId).then(() => {
+                  dispatchPDFsChanged(doc);
+                });
+              } else {
+                let tabInfo;
+                try {
+                  tabInfo = getZoteroTabs(doc)?.getTabInfo(tabId);
+                } catch {
+                  tabInfo = undefined;
+                }
+                if (tabInfo?.type?.startsWith("reader")) {
+                  dispatchVtEvent(doc, "vertical-tabs:reader-loading", {
+                    tabId,
+                  });
+                  waitForReaderLoaded(tabId, 15000).then((loaded) => {
+                    if (loaded) {
+                      if (pdf?.type === "reader-unloaded") {
+                        pdf.type = "reader";
+                      }
+                      dispatchVtEvent(doc, "vertical-tabs:reader-restored", {
+                        tabId,
+                      });
+                    }
+                  });
+                }
+                // Targeted highlight update only in the window where the
+                // selection actually changed.
+                dispatchActiveTabChanged(tabId, doc);
+              }
+            }
+          } else if (event === "close") {
+            for (const id of ids) {
+              const tabId = String(id);
+              const doc = resolveDocForTabEvent(tabId, extraData);
+              if (doc) handleTabClosed(tabId, doc);
             }
           }
-        } else if (event === "close") {
-          for (const id of ids) {
-            handleTabClosed(id as string);
-          }
-        }
+        },
       },
-    },
-    ["tab"],
-    `${config.addonRef}-vertical-tabs-tracker`,
-    100,
-  );
+      ["tab"],
+      `${config.addonRef}-vertical-tabs-tracker`,
+      100,
+    );
+  }
 
   // Also listen for item modifications to update tab titles in sidebar
-  _itemNotifierID = Zotero.Notifier.registerObserver(
-    {
-      notify: async (event, type, ids) => {
-        if (type !== "item" || event !== "modify") return;
-        const itemIds = new Set(ids as number[]);
-        let changed = false;
-        for (const pdf of _openedPDFs) {
-          // Check both the item itself and its parent
-          const matches =
-            itemIds.has(pdf.itemId) ||
-            (pdf.parentItemId !== undefined && itemIds.has(pdf.parentItemId));
-          if (matches) {
-            // Drop the cached display fields so the next render recomputes
-            // them (journal/date/extra changes don't alter the title, but
-            // must not go stale in the cache either).
-            invalidateItemInfo(pdf.itemId);
-            if (pdf.parentItemId !== undefined) {
-              invalidateItemInfo(pdf.parentItemId);
-            }
-            const tabItem = Zotero.Items.get(pdf.itemId) as Zotero.Item | false;
-            if (tabItem) {
-              const newTitle = getItemDisplayTitle(tabItem);
-              if (newTitle && newTitle !== pdf.title) {
-                pdf.title = newTitle;
-                changed = true;
+  if (!_itemNotifierID) {
+    _itemNotifierID = Zotero.Notifier.registerObserver(
+      {
+        notify: async (event, type, ids) => {
+          if (type !== "item" || event !== "modify") return;
+          const itemIds = new Set(ids as number[]);
+          const changedDocs = new Set<Document>();
+          for (const [doc, state] of _windowStates) {
+            for (const pdf of state.openedPDFs) {
+              // Check both the item itself and its parent
+              const matches =
+                itemIds.has(pdf.itemId) ||
+                (pdf.parentItemId !== undefined && itemIds.has(pdf.parentItemId));
+              if (matches) {
+                invalidateItemInfo(pdf.itemId);
+                if (pdf.parentItemId !== undefined) {
+                  invalidateItemInfo(pdf.parentItemId);
+                }
+                const tabItem = Zotero.Items.get(pdf.itemId) as
+                  | Zotero.Item
+                  | false;
+                if (tabItem) {
+                  const newTitle = getItemDisplayTitle(tabItem);
+                  if (newTitle && newTitle !== pdf.title) {
+                    pdf.title = newTitle;
+                    changedDocs.add(doc);
+                  }
+                }
               }
             }
           }
-        }
-        if (changed) {
-          dispatchPDFsChanged();
-        }
+          for (const doc of changedDocs) {
+            dispatchPDFsChanged(doc);
+          }
+        },
       },
-    },
-    ["item"],
-    `${config.addonRef}-vertical-tabs-item-tracker`,
-    100,
-  );
+      ["item"],
+      `${config.addonRef}-vertical-tabs-item-tracker`,
+      100,
+    );
+  }
 
-  // Sync active tab immediately in case startup restored a reader tab
-  // before any select event was observed.
-  if (syncSelectedTabId()) {
-    dispatchPDFsChanged();
+  // Sync active tab immediately for the window(s) being tracked.
+  const syncDocs = targetDoc ? [targetDoc] : Array.from(_trackingDocs);
+  for (const doc of syncDocs) {
+    if (syncSelectedTabId(doc)) {
+      dispatchPDFsChanged(doc);
+    }
   }
 }
 
-export function stopTracking(): void {
+function stopAllTracking(): void {
   if (_notifierID) {
     Zotero.Notifier.unregisterObserver(_notifierID);
     _notifierID = null;
@@ -833,42 +1055,73 @@ export function stopTracking(): void {
     clearTimeout(_pendingClosedFlushTimer);
     _pendingClosedFlushTimer = null;
   }
-  if (_syncTabOrderTimer) {
-    // Cancel a pending native-order debounce/retry chain (the retry loop can
-    // schedule up to MAX_SYNC_RETRIES more timers); otherwise it would keep
-    // touching Zotero_Tabs after tracking has been torn down.
-    clearTimeout(_syncTabOrderTimer);
-    _syncTabOrderTimer = null;
+  for (const state of _windowStates.values()) {
+    if (state.syncTabOrderTimer) clearTimeout(state.syncTabOrderTimer);
   }
-  _pendingClosedTabIds.clear();
-  _openedPDFs = [];
-  _selectedTabId = "";
+  _windowStates.clear();
+  _trackingDocs.clear();
   _lastReadTimes = {};
   _lastReadItemIds = {};
   _itemReadTimes = {};
   _startupItemReadTimes = new Map();
-  // Full state reset: a later re-init must run the startup restore flow
-  // again (isNew flags, category/order migration) instead of treating every
-  // existing tab as new.
-  _startupRestoreDone = false;
   clearReleasedReaderState();
   clearItemInfoCache();
 }
 
-export function getOpenedPDFs(): OpenedPDF[] {
-  return [..._openedPDFs];
+/**
+ * Stop tracking one window (window unload / per-window disable) or, with no
+ * argument, stop tracking everywhere (plugin shutdown / tests).
+ */
+export function stopTracking(target?: Document | Window): void {
+  if (!target) {
+    stopAllTracking();
+    return;
+  }
+  const doc = resolveTargetDoc(target);
+  if (!doc) {
+    stopAllTracking();
+    return;
+  }
+  const state = _windowStates.get(doc);
+  if (state?.syncTabOrderTimer) clearTimeout(state.syncTabOrderTimer);
+  _windowStates.delete(doc);
+  _trackingDocs.delete(doc);
+  if (_trackingDocs.size === 0 && (_notifierID || _itemNotifierID)) {
+    stopAllTracking();
+  }
 }
 
-export function getSelectedTabId(): string {
-  return _selectedTabId;
+export function getOpenedPDFs(doc?: Document): OpenedPDF[] {
+  if (doc) return [...(_windowStates.get(doc)?.openedPDFs ?? [])];
+  const all: OpenedPDF[] = [];
+  for (const state of _windowStates.values()) all.push(...state.openedPDFs);
+  return all;
 }
 
-export function getOpenedPDFByTabId(tabId: string): OpenedPDF | undefined {
-  return _openedPDFs.find((pdf) => pdf.tabId === tabId);
+export function getSelectedTabId(doc?: Document): string {
+  const targetDoc = doc ?? getMainWindows()[0]?.document;
+  if (!targetDoc) return "";
+  const liveSelected = getSelectedTabIdFromTabs(targetDoc);
+  if (liveSelected) return liveSelected;
+  return _windowStates.get(targetDoc)?.selectedTabId ?? "";
+}
+
+export function getOpenedPDFByTabId(
+  tabId: string,
+  doc?: Document,
+): OpenedPDF | undefined {
+  if (doc) {
+    return _windowStates.get(doc)?.openedPDFs.find((pdf) => pdf.tabId === tabId);
+  }
+  for (const state of _windowStates.values()) {
+    const pdf = state.openedPDFs.find((p) => p.tabId === tabId);
+    if (pdf) return pdf;
+  }
+  return undefined;
 }
 
 export function setReaderReleased(tabId: string, released: boolean): void {
-  const pdf = _openedPDFs.find((p) => p.tabId === tabId);
+  const pdf = getOpenedPDFByTabId(tabId);
   if (pdf) {
     pdf.readerReleased = released;
     // Keep memory state aligned with the native tab type. When releasing we
@@ -881,73 +1134,72 @@ export function setReaderReleased(tabId: string, released: boolean): void {
   }
 }
 
-export async function refreshOpenedPDFs(): Promise<void> {
-  clearReleasedReaderState();
-  _openedPDFs = [];
+function getScanDocs(doc?: Document): Document[] {
+  if (doc) return [doc];
+  const docs = getMainWindows().map((w) => w.document);
+  return docs.length > 0 ? docs : [];
+}
+
+export async function refreshOpenedPDFs(doc?: Document): Promise<void> {
   try {
-    const ztabs = getZoteroTabs();
-    if (!ztabs) return;
-    const ztAny = ztabs as unknown as Record<string, unknown>;
+    for (const targetDoc of getScanDocs(doc)) {
+      const winState = getWindowState(targetDoc);
+      winState.openedPDFs = [];
+      const ztabs = getZoteroTabs(targetDoc);
+      if (!ztabs) continue;
+      const ztAny = ztabs as unknown as Record<string, unknown>;
 
-    // Use _tabs internal array (has correct id fields in Zotero 8+)
-    const internalTabs = ztAny._tabs as any[] | undefined;
-    const promises: Promise<void>[] = [];
-    if (internalTabs && internalTabs.length > 0) {
-      for (const tab of internalTabs) {
-        const tabId = String(tab.id ?? "");
-        if (tabId) promises.push(handleTabAdded(tabId));
+      const internalTabs = ztAny._tabs as any[] | undefined;
+      const promises: Promise<void>[] = [];
+      if (internalTabs && internalTabs.length > 0) {
+        for (const tab of internalTabs) {
+          const tabId = String(tab.id ?? "");
+          if (tabId) promises.push(handleTabAdded(tabId, targetDoc));
+        }
+        await Promise.all(promises);
+      } else {
+        // Fallback: getState()
+        const stateTabs = (ztabs.getState?.() ?? []) as any[];
+        for (const tab of stateTabs) {
+          const tabId = String(tab.id ?? "");
+          if (tabId) promises.push(handleTabAdded(tabId, targetDoc));
+        }
+        await Promise.all(promises);
       }
-      await Promise.all(promises);
-      if (syncSelectedTabId()) {
-        dispatchPDFsChanged();
-      }
-      return;
-    }
-
-    // Fallback: getState()
-    const state = (ztabs.getState?.() ?? []) as any[];
-    for (const tab of state) {
-      const tabId = String(tab.id ?? "");
-      if (tabId) promises.push(handleTabAdded(tabId));
-    }
-    await Promise.all(promises);
-    if (syncSelectedTabId()) {
-      dispatchPDFsChanged();
+      syncSelectedTabId(targetDoc);
+      dispatchPDFsChanged(targetDoc);
     }
   } catch (error) {
     vtLog("refreshOpenedPDFs: FAILED " + String(error));
   }
 }
 
-export async function scanOpenedTabs(): Promise<void> {
-  clearReleasedReaderState();
+export async function scanOpenedTabs(doc?: Document): Promise<void> {
   try {
-    const ztabs = getZoteroTabs();
-    if (!ztabs) return;
-    const ztAny = ztabs as unknown as Record<string, unknown>;
+    for (const targetDoc of getScanDocs(doc)) {
+      const ztabs = getZoteroTabs(targetDoc);
+      if (!ztabs) continue;
+      const ztAny = ztabs as unknown as Record<string, unknown>;
 
-    const internalTabs = ztAny._tabs as any[] | undefined;
-    const promises: Promise<void>[] = [];
-    if (internalTabs && internalTabs.length > 0) {
-      for (const tab of internalTabs) {
-        const tabId = String(tab.id ?? "");
-        if (tabId) promises.push(handleTabAdded(tabId));
+      const internalTabs = ztAny._tabs as any[] | undefined;
+      const promises: Promise<void>[] = [];
+      if (internalTabs && internalTabs.length > 0) {
+        for (const tab of internalTabs) {
+          const tabId = String(tab.id ?? "");
+          if (tabId) promises.push(handleTabAdded(tabId, targetDoc));
+        }
+        await Promise.all(promises);
+      } else {
+        const stateTabs = (ztabs.getState?.() ?? []) as any[];
+        for (const tab of stateTabs) {
+          const tabId = String(tab.id ?? "");
+          if (tabId) promises.push(handleTabAdded(tabId, targetDoc));
+        }
+        await Promise.all(promises);
       }
-      await Promise.all(promises);
-      if (syncSelectedTabId()) {
-        dispatchPDFsChanged();
+      if (syncSelectedTabId(targetDoc)) {
+        dispatchPDFsChanged(targetDoc);
       }
-      return;
-    }
-
-    const state = (ztabs.getState?.() ?? []) as any[];
-    for (const tab of state) {
-      const tabId = String(tab.id ?? "");
-      if (tabId) promises.push(handleTabAdded(tabId));
-    }
-    await Promise.all(promises);
-    if (syncSelectedTabId()) {
-      dispatchPDFsChanged();
     }
   } catch (error) {
     vtLog("scanOpenedTabs: FAILED " + String(error));
@@ -956,7 +1208,6 @@ export async function scanOpenedTabs(): Promise<void> {
 
 // ── Tab order sync with Zotero's native tab bar ──
 
-let _syncTabOrderTimer: ReturnType<typeof setTimeout> | null = null;
 const MAX_SYNC_RETRIES = 5;
 
 function buildDesiredTabOrder(
@@ -1055,16 +1306,19 @@ function doSyncTabOrderToNative(
 
   const pendingTabIds = options?.pendingTabIds ?? [];
   const missingPending = pendingTabIds.filter((id) => !currentIdSet.has(id));
+  const doc = options?.doc ?? getMainWindows()[0]?.document;
 
   // If newly opened tabs haven't been added yet, schedule a retry.
-  if (missingPending.length > 0) {
+  if (missingPending.length > 0 && doc) {
     if (attempt < MAX_SYNC_RETRIES) {
-      _syncTabOrderTimer = setTimeout(() => {
+      const winState = getWindowState(doc);
+      winState.syncTabOrderTimer = setTimeout(() => {
+        winState.syncTabOrderTimer = null;
         doSyncTabOrderToNative(
           categories,
           uncategorizedOrder,
           attempt + 1,
-          options,
+          { ...options, doc },
         );
       }, 200);
       return;
@@ -1187,10 +1441,16 @@ export function syncTabOrderToNative(
     return;
   }
 
-  if (_syncTabOrderTimer) clearTimeout(_syncTabOrderTimer);
-  _syncTabOrderTimer = setTimeout(() => {
-    _syncTabOrderTimer = null;
-    doSyncTabOrderToNative(categories, uncategorizedOrder, 0, options);
+  const doc = options?.doc ?? getMainWindows()[0]?.document;
+  if (!doc) return;
+  const winState = getWindowState(doc);
+  if (winState.syncTabOrderTimer) clearTimeout(winState.syncTabOrderTimer);
+  winState.syncTabOrderTimer = setTimeout(() => {
+    winState.syncTabOrderTimer = null;
+    doSyncTabOrderToNative(categories, uncategorizedOrder, 0, {
+      ...options,
+      doc,
+    });
   }, 50);
 }
 

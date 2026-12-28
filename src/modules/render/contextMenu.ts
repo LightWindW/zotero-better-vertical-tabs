@@ -82,7 +82,7 @@ import { canCloseLibraryTab, isLibraryTabId } from "../utils/libraryTabs";
 export function closeTabsAnimated(doc: Document, tabIds: string[]): void {
   const ids = [...tabIds];
   animateTabsExit(doc, ids, () => {
-    const ztabs = getZoteroTabs();
+    const ztabs = getZoteroTabs(doc);
     if (ztabs) {
       for (const id of ids) {
         try {
@@ -92,8 +92,27 @@ export function closeTabsAnimated(doc: Document, tabIds: string[]): void {
         }
       }
     }
-    removeTabsFromTrackingSilently(ids);
+    removeTabsFromTrackingSilently(ids, doc);
   });
+}
+
+/** Switch back to a library tab in THIS window (Zotero 11 has several). */
+function selectWindowLibraryTab(doc: Document): void {
+  const ztabs = getZoteroTabs(doc) as any;
+  if (!ztabs) return;
+  try {
+    if (typeof ztabs.selectLibraryTab === "function") {
+      ztabs.selectLibraryTab({ keepTabFocused: true });
+      return;
+    }
+    const internal = (ztabs._tabs as any[] | undefined) ?? [];
+    const firstLibrary = internal.find((t) =>
+      isLibraryTabId(ztabs, String(t?.id ?? "")),
+    );
+    ztabs.select(firstLibrary?.id ?? "zotero-pane");
+  } catch {
+    // ignore
+  }
 }
 
 // ── Item right-click context menu ──
@@ -304,10 +323,12 @@ export function showItemContextMenu(
   });
 
   addItem(getString("vertical-tabs-show-in-library"), () => {
-    const win = Zotero.getMainWindows()[0] as
-      | _ZoteroTypes.MainWindow
-      | undefined;
+    const win = (doc.defaultView as _ZoteroTypes.MainWindow | null) ??
+      (Zotero.getMainWindows().find((w) => w.document === doc) as
+        | _ZoteroTypes.MainWindow
+        | undefined);
     const itemId = pdf.parentItemId ?? pdf.itemId;
+    selectWindowLibraryTab(doc);
     win?.ZoteroPane.selectItem(itemId);
   });
 
@@ -352,7 +373,7 @@ export function showItemContextMenu(
       }
       return;
     }
-    const ztabs = getZoteroTabs();
+    const ztabs = getZoteroTabs(doc);
     const tabInfo = ztabs?.getTabInfo(pdf.tabId);
     if (ztabs && tabInfo) {
       try {
@@ -400,12 +421,8 @@ export function showItemContextMenu(
       addItem(getString("vertical-tabs-close-reader"), () => {
         // If the user is currently on this reader page, jump back to the
         // library first — releasing the reader tears down its iframe.
-        if (getSelectedTabId() === tabId) {
-          try {
-            getZoteroTabs()?.select("zotero-pane");
-          } catch {
-            // ignore
-          }
+        if (getSelectedTabId(doc) === tabId) {
+          selectWindowLibraryTab(doc);
         }
         // The green loaded indicator fades out via the reader-released event.
         releaseReaderForTab(tabId);
@@ -426,7 +443,7 @@ export function showItemContextMenu(
   });
 
   addItem(getString("vertical-tabs-close-other-tabs"), () => {
-    const tabIds = getOpenedPDFs()
+    const tabIds = getOpenedPDFs(doc)
       .map((t) => t.tabId)
       .filter((id): id is string => !!id && id !== pdf.tabId);
     if (!tabIds.length) return;
@@ -505,7 +522,7 @@ async function showMultiSelectContextMenu(
   // re-read it after awaits or other events.
   const selectedTabIds = getOrderedSelectedTabIds(doc);
   const selectedPdfs = selectedTabIds
-    .map((id) => getOpenedPDFByTabId(id))
+    .map((id) => getOpenedPDFByTabId(id, doc))
     .filter((p): p is OpenedPDF => !!p && !!p.tabId);
   const selectedFigureIds = [
     ...new Set(
@@ -572,17 +589,13 @@ async function showMultiSelectContextMenu(
     addItem(getString("vertical-tabs-close-reader"), () => {
       // If the user is currently viewing one of these readers, jump back to
       // the library first — releasing tears down its iframe.
-      const currentTabId = getSelectedTabId();
+      const currentTabId = getSelectedTabId(doc);
       const releasingCurrent = selectedPdfs.some(
         (p) =>
           isReaderTab(p) && isReaderLoaded(p.tabId) && p.tabId === currentTabId,
       );
       if (releasingCurrent) {
-        try {
-          getZoteroTabs()?.select("zotero-pane");
-        } catch {
-          // ignore
-        }
+        selectWindowLibraryTab(doc);
       }
       for (const p of selectedPdfs) {
         if (isReaderTab(p) && isReaderLoaded(p.tabId)) {
@@ -608,7 +621,7 @@ async function showMultiSelectContextMenu(
   // ── Close every tab NOT in the selection (selection survives) ──
   addItem(getString("vertical-tabs-close-other-tabs"), () => {
     const keep = new Set(selectedTabIds);
-    const tabIds = getOpenedPDFs()
+    const tabIds = getOpenedPDFs(doc)
       .map((t) => t.tabId)
       .filter((id): id is string => !!id && !keep.has(id));
     if (!tabIds.length) return;

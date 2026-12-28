@@ -18,6 +18,7 @@ export interface RestoreResult {
 export async function restoreCategory(
   data: VerticalTabsData,
   savedCategory: SavedCategory,
+  doc?: Document,
 ): Promise<{ data: VerticalTabsData; result: RestoreResult }> {
   const missingItemIds: number[] = [];
   const updatedItemIds: number[] = [];
@@ -65,6 +66,7 @@ export async function restoreCategory(
       type: snap?.type,
       data: snap?.data,
       title: snap?.title,
+      doc,
     });
     if (tabId) {
       tabIds.push(tabId);

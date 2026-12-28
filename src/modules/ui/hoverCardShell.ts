@@ -34,7 +34,7 @@ import { createEl } from "../render/dom";
 import { resolveLiveCardTarget } from "./cardTargetResolver";
 
 export const HOVER_CARD_ID = "vertical-tabs-hover-card";
-export type HoverCardOwner = "item" | "category";
+export type HoverCardOwner = "item" | "category" | "library";
 
 /** Card horizontal padding (12px × 2) — inner width = clientWidth minus it. */
 export const CARD_PADDING_X = 24;

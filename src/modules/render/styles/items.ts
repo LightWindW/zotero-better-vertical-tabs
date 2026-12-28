@@ -300,6 +300,36 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
       display: none !important;
     }
 
+    /* Collapsed floating strip drag card: the source strip row/header only
+       shows a single icon (tabs/library rows) or the left chevron (category
+       headers). Mirror that in the following card — just icon/chevron on the
+       rounded background, with text, count chip and reader bar hidden. */
+    .vt-drag-float-card.vt-float-strip-card {
+      justify-content: flex-start;
+      gap: 0 !important;
+    }
+
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-item-content,
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-home-btn-title,
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-item-close,
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-category-name,
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-count,
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-item-reader-loaded-indicator {
+      display: none !important;
+    }
+
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-item-icon,
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-item-icon-fallback,
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-home-btn-icon {
+      opacity: 1 !important;
+      margin-left: 9px !important;
+      margin-right: 9px !important;
+    }
+
+    .vt-drag-float-card.vt-float-strip-card .vertical-tabs-chevron {
+      opacity: 1 !important;
+    }
+
     @media (prefers-color-scheme: dark) {
       .vt-drag-float-card {
         background-color: var(--vt-float-card-bg, #626262);

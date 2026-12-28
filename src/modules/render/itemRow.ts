@@ -201,8 +201,8 @@ function formatRelativeTime(timestamp: number): string {
  * (itemTracker stamps the tab on leave, so the stored time is fresh when
  * aging begins; the minute tick then ages the label in place).
  */
-export function formatRowTime(pdf: OpenedPDF): string {
-  if (pdf.tabId && pdf.tabId === getSelectedTabId()) {
+export function formatRowTime(pdf: OpenedPDF, doc?: Document): string {
+  if (pdf.tabId && pdf.tabId === getSelectedTabId(doc)) {
     return getString("vertical-tabs-just-now");
   }
   return formatRelativeTime(pdf.openedAt);
@@ -277,7 +277,7 @@ export function createItemElement(
   const row = createEl(doc, "div");
   row.className =
     "vertical-tabs-item" +
-    (pdf.tabId && pdf.tabId === getSelectedTabId() ? " active" : "");
+    (pdf.tabId && pdf.tabId === getSelectedTabId(doc) ? " active" : "");
   row.draggable = true;
   row.dataset.itemId = String(pdf.itemId);
   row.dataset.tabId = pdf.tabId;
@@ -349,7 +349,7 @@ export function createItemElement(
   const metaEl = appendSubtitle(doc, contentEl, {
     info,
     fields: opts.subtitleFields,
-    lastReadText: formatRowTime(pdf),
+    lastReadText: formatRowTime(pdf, doc),
     isNote,
   });
 
@@ -656,7 +656,7 @@ export function createItemElement(
       hc.style.opacity = "0";
       hc.style.display = "none";
     }
-    const tabs = getZoteroTabs();
+    const tabs = getZoteroTabs(doc);
     if (tabs) {
       try {
         tabs.select(pdf.tabId);

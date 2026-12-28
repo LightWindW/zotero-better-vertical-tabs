@@ -32,6 +32,21 @@ export interface VerticalTabsData {
   itemReadTimes?: Record<string, number>; // itemId -> timestamp
 }
 
+/**
+ * Zotero 11 multi-window: each main window owns its independent sidebar
+ * layout. Records are stored per `Zotero_Tabs.windowID` inside the same JSON
+ * file; the legacy top-level fields mirror the primary window so cross-device
+ * sync and older builds keep working.
+ */
+export interface PersistedWindowRecord {
+  windowID: string;
+  data: VerticalTabsData;
+}
+
+export interface PersistedVerticalTabsData extends VerticalTabsData {
+  windows?: PersistedWindowRecord[];
+}
+
 function getDataFilePath(): string {
   const storageDir = Zotero.getStorageDirectory();
   return PathUtils.join(storageDir.path, DATA_FILE_NAME);
@@ -112,68 +127,87 @@ export async function loadData(): Promise<VerticalTabsData> {
   return readData();
 }
 
-async function readData(): Promise<VerticalTabsData> {
+function migrateDataObject(parsed: any): VerticalTabsData {
+  // Migrate old data: drop empty tabId slots and any trackedItems residue.
+  const categories: Category[] = Array.isArray(parsed?.categories)
+    ? parsed.categories.map((cat: any) => {
+        const rawItemIds: number[] = Array.isArray(cat.itemIds)
+          ? cat.itemIds
+          : [];
+        const rawTabIds: string[] = Array.isArray(cat.tabIds)
+          ? cat.tabIds
+          : [];
+        const itemIds: number[] = [];
+        const tabIds: string[] = [];
+        const len = Math.min(rawItemIds.length, rawTabIds.length);
+        for (let i = 0; i < len; i++) {
+          if (rawTabIds[i]) {
+            itemIds.push(rawItemIds[i]);
+            tabIds.push(rawTabIds[i]);
+          }
+        }
+        return {
+          id: cat.id,
+          name: cat.name,
+          order: cat.order ?? 0,
+          itemIds,
+          tabIds,
+          color: cat.color || undefined,
+          collapsed: cat.collapsed ?? false,
+        };
+      })
+    : [];
+
+  const rawUncategorizedOrder = Array.isArray(parsed?.uncategorizedOrder)
+    ? parsed.uncategorizedOrder.filter((id: any) => id)
+    : [];
+
+  return {
+    version: DATA_VERSION,
+    categories,
+    uncategorizedOrder: rawUncategorizedOrder,
+    uncategorizedItemIds: Array.isArray(parsed?.uncategorizedItemIds)
+      ? parsed.uncategorizedItemIds.slice(0, rawUncategorizedOrder.length)
+      : rawUncategorizedOrder.map(() => 0),
+    lastReadTimes:
+      typeof parsed?.lastReadTimes === "object" && parsed.lastReadTimes
+        ? { ...parsed.lastReadTimes }
+        : {},
+    lastReadItemIds:
+      typeof parsed?.lastReadItemIds === "object" && parsed.lastReadItemIds
+        ? { ...parsed.lastReadItemIds }
+        : {},
+    itemReadTimes: parsed?.itemReadTimes ?? {},
+  };
+}
+
+async function readData(): Promise<PersistedVerticalTabsData> {
   const path = getDataFilePath();
   try {
     if (!(await IOUtils.exists(path))) {
       return createDefaultData();
     }
     const raw = await IOUtils.readUTF8(path);
-    const parsed = JSON.parse(raw) as VerticalTabsData;
+    const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") {
       return createDefaultData();
     }
-    // Migrate old data: drop empty tabId slots and any trackedItems residue.
-    const categories: Category[] = Array.isArray(parsed.categories)
-      ? parsed.categories.map((cat: any) => {
-          const rawItemIds: number[] = Array.isArray(cat.itemIds)
-            ? cat.itemIds
-            : [];
-          const rawTabIds: string[] = Array.isArray(cat.tabIds)
-            ? cat.tabIds
-            : [];
-          const itemIds: number[] = [];
-          const tabIds: string[] = [];
-          const len = Math.min(rawItemIds.length, rawTabIds.length);
-          for (let i = 0; i < len; i++) {
-            if (rawTabIds[i]) {
-              itemIds.push(rawItemIds[i]);
-              tabIds.push(rawTabIds[i]);
-            }
-          }
-          return {
-            id: cat.id,
-            name: cat.name,
-            order: cat.order ?? 0,
-            itemIds,
-            tabIds,
-            color: cat.color || undefined,
-            collapsed: cat.collapsed ?? false,
-          };
-        })
+    const base = migrateDataObject(parsed);
+    const windows: PersistedWindowRecord[] = Array.isArray(parsed.windows)
+      ? parsed.windows
+          .filter(
+            (entry: any) =>
+              entry &&
+              typeof entry.windowID === "string" &&
+              entry.data &&
+              typeof entry.data === "object",
+          )
+          .map((entry: any) => ({
+            windowID: entry.windowID,
+            data: migrateDataObject(entry.data),
+          }))
       : [];
-
-    const rawUncategorizedOrder = Array.isArray(parsed.uncategorizedOrder)
-      ? parsed.uncategorizedOrder.filter((id: any) => id)
-      : [];
-
-    return {
-      version: DATA_VERSION,
-      categories,
-      uncategorizedOrder: rawUncategorizedOrder,
-      uncategorizedItemIds: Array.isArray(parsed.uncategorizedItemIds)
-        ? parsed.uncategorizedItemIds.slice(0, rawUncategorizedOrder.length)
-        : rawUncategorizedOrder.map(() => 0),
-      lastReadTimes:
-        typeof parsed.lastReadTimes === "object" && parsed.lastReadTimes
-          ? { ...parsed.lastReadTimes }
-          : {},
-      lastReadItemIds:
-        typeof parsed.lastReadItemIds === "object" && parsed.lastReadItemIds
-          ? { ...parsed.lastReadItemIds }
-          : {},
-      itemReadTimes: parsed.itemReadTimes ?? {},
-    };
+    return { ...base, windows };
   } catch (error) {
     ztoolkit.log("Failed to load vertical tabs data:", error);
     return createDefaultData();
@@ -182,6 +216,63 @@ async function readData(): Promise<VerticalTabsData> {
 
 export function saveData(data: VerticalTabsData): Promise<void> {
   return enqueueDataWrite(() => writeData(data));
+}
+
+/** Load both the legacy (top-level) data and all per-window records. */
+export async function loadPersistedWindows(): Promise<{
+  legacy: VerticalTabsData;
+  windows: PersistedWindowRecord[];
+}> {
+  await _dataWriteQueue;
+  const parsed = await readData();
+  return { legacy: parsed, windows: parsed.windows ?? [] };
+}
+
+/**
+ * Persist one window's layout without overwriting other windows' records.
+ * Also refreshes the legacy top-level fields when this is the primary window
+ * (or when window IDs are unavailable, e.g. pre-Zotero-11 or unit tests).
+ */
+export function saveWindowData(
+  windowID: string,
+  data: VerticalTabsData,
+): Promise<void> {
+  return enqueueDataWrite(async () => {
+    const current = await readData();
+    const records = [...(current.windows ?? [])];
+    const idx = records.findIndex((r) => r.windowID === windowID);
+    if (idx >= 0) records[idx] = { windowID, data };
+    else records.push({ windowID, data });
+    // Keep a bounded history so closed-window records do not grow forever,
+    // without pruning other live windows' not-yet-reloaded records mid-session.
+    const capped = records.slice(-20);
+
+    const primaryWin = Zotero.getMainWindows()[0] as any;
+    const primaryWindowID = primaryWin?.Zotero_Tabs?.windowID as
+      | string
+      | undefined;
+    const isPrimary = !windowID || !primaryWindowID || primaryWindowID === windowID;
+
+    const next: PersistedVerticalTabsData = isPrimary
+      ? { ...data, windows: capped }
+      : {
+          ...current,
+          lastReadTimes: {
+            ...current.lastReadTimes,
+            ...data.lastReadTimes,
+          },
+          lastReadItemIds: {
+            ...current.lastReadItemIds,
+            ...data.lastReadItemIds,
+          },
+          itemReadTimes: {
+            ...current.itemReadTimes,
+            ...data.itemReadTimes,
+          },
+          windows: capped,
+        };
+    await writeData(next);
+  });
 }
 
 async function writeData(data: VerticalTabsData): Promise<void> {
@@ -223,6 +314,9 @@ async function writeData(data: VerticalTabsData): Promise<void> {
         lastReadTimes,
         lastReadItemIds,
         itemReadTimes,
+        ...((data as PersistedVerticalTabsData).windows
+          ? { windows: (data as PersistedVerticalTabsData).windows }
+          : {}),
       }),
     );
   } catch (error) {

@@ -23,7 +23,7 @@ function queryRowByIdentity(
 ): HTMLElement | null {
   const escape = (globalThis as any).CSS?.escape ?? ((v: string) => v);
   return doc.querySelector(
-    `.vertical-tabs-item[${attribute}="${escape(value)}"]`,
+    `.vertical-tabs-item[${attribute}="${escape(value)}"], .vertical-tabs-home-btn[${attribute}="${escape(value)}"]`,
   ) as HTMLElement | null;
 }
 

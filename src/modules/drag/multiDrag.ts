@@ -306,8 +306,11 @@ export function endMultiDrag(doc: Document, dropped: boolean): void {
 }
 
 /** Build ItemTabEntry[] (visual order) for the data-layer insertion. */
-export function buildMultiEntries(orderedTabIds: string[]): ItemTabEntry[] {
-  const pdfs = getOpenedPDFs();
+export function buildMultiEntries(
+  orderedTabIds: string[],
+  doc?: Document,
+): ItemTabEntry[] {
+  const pdfs = getOpenedPDFs(doc);
   const entries: ItemTabEntry[] = [];
   for (const tabId of orderedTabIds) {
     const pdf = pdfs.find((p) => p.tabId === tabId);
@@ -329,7 +332,7 @@ export function dispatchMultiDrop(
     releaseTabIds: string[]; // visual order, for the cascade animation
   },
 ): void {
-  const entries = buildMultiEntries(target.releaseTabIds);
+  const entries = buildMultiEntries(target.releaseTabIds, doc);
   clearTabSelection(doc);
   markMultiTabRelease(doc, target.releaseTabIds);
   dispatchVtEvent(doc, "vertical-tabs:move-items", {

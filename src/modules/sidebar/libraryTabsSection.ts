@@ -191,8 +191,13 @@ function updateLibraryRow(
     nativeTab?.querySelector(".tab-name")?.textContent?.trim() || entry.title;
   if (titleEl.textContent !== title) {
     titleEl.textContent = title;
-    row.title = title;
   }
+  // Never set the native `title` tooltip: it shows a duplicate "Category X"
+  // bubble next to the custom hover card, and Gecko's native tooltip popup
+  // interrupts row hover when the cursor moves slowly across the edge.
+  if (row.hasAttribute("title")) row.removeAttribute("title");
+  iconEl.removeAttribute("title");
+  titleEl.removeAttribute("title");
 
   // Clone the native icon node (wrapped in a `.tab` span because Zotero's
   // icon CSS keys off ancestor tab classes) so theming matches exactly.

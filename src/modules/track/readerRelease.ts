@@ -5,6 +5,7 @@
 import { dispatchVtEvent } from "../core/events";
 import { getBoolPref } from "../../utils/prefs";
 import {
+  getDocForTabId,
   getMainWindows,
   getOpenedPDFByTabId,
   getZoteroTabs,
@@ -145,10 +146,22 @@ async function doWaitForReaderLoaded(
   return isReaderLoaded(tabId);
 }
 
-export function dispatchReaderLoadingEvent(tabId: string): void {
-  for (const win of getMainWindows()) {
-    dispatchVtEvent(win.document, "vertical-tabs:reader-loading", { tabId });
+function dispatchToTabWindow(
+  tabId: string,
+  eventName: string,
+): void {
+  const doc = getDocForTabId(tabId);
+  if (doc) {
+    dispatchVtEvent(doc, eventName, { tabId });
+    return;
   }
+  for (const win of getMainWindows()) {
+    dispatchVtEvent(win.document, eventName, { tabId });
+  }
+}
+
+export function dispatchReaderLoadingEvent(tabId: string): void {
+  dispatchToTabWindow(tabId, "vertical-tabs:reader-loading");
 }
 
 function removeReaderFromZoteroRegistry(
@@ -216,7 +229,7 @@ function clearTabContainerEventListeners(
  */
 function setTabTypeUnloaded(tabId: string): void {
   try {
-    const ztabs = getZoteroTabs();
+    const ztabs = getZoteroTabs(getDocForTabId(tabId));
     const internalTabs = (ztabs as any)?._tabs as
       | Array<{ id: string; type: string }>
       | undefined;
@@ -270,9 +283,7 @@ export function releaseReaderForTab(tabId: string): boolean {
     markReaderReleased(tabId);
     setReaderReleased(tabId, true);
 
-    for (const win of getMainWindows()) {
-      dispatchVtEvent(win.document, "vertical-tabs:reader-released", { tabId });
-    }
+    dispatchToTabWindow(tabId, "vertical-tabs:reader-released");
 
     return true;
   } catch (err) {
@@ -294,7 +305,8 @@ export async function openReaderInBackground(tabId: string): Promise<boolean> {
   if (!pdf || !pdf.type?.startsWith("reader")) return false;
   if (isReaderLoaded(tabId)) return true;
 
-  const ztabs = getZoteroTabs();
+  const ownerDoc = getDocForTabId(tabId);
+  const ztabs = getZoteroTabs(ownerDoc);
   const internalTabs = (ztabs as any)?._tabs as
     | Array<{ id: string; type: string; title?: string; data?: any }>
     | undefined;
@@ -316,6 +328,9 @@ export async function openReaderInBackground(tabId: string): Promise<boolean> {
     setReaderReleased(tabId, false);
 
     tab.type = "reader-loading";
+    const ownerWin =
+      (ownerDoc?.defaultView as Window | null | undefined) ??
+      getMainWindows().find((w) => w.document === ownerDoc);
     const reader = (await (Zotero.Reader as any).open(pdf.itemId, undefined, {
       tabID: tabId,
       title: pdf.title || tab.title,
@@ -324,6 +339,7 @@ export async function openReaderInBackground(tabId: string): Promise<boolean> {
       openInBackground: true,
       secondViewState: tab.data?.secondViewState,
       preventJumpback: true,
+      ...(ownerWin ? { window: ownerWin } : {}),
     })) as _ZoteroTypes.ReaderInstance | void;
     await (reader as any)?._initPromise;
     // Flips type back to "reader" and fires the native 'load' notifier.
@@ -331,11 +347,7 @@ export async function openReaderInBackground(tabId: string): Promise<boolean> {
     if (pdf.type === "reader-unloaded") {
       pdf.type = "reader";
     }
-    for (const win of getMainWindows()) {
-      dispatchVtEvent(win.document, "vertical-tabs:reader-restored", {
-        tabId,
-      });
-    }
+    dispatchToTabWindow(tabId, "vertical-tabs:reader-restored");
     return true;
   } catch (err) {
     vtLog("openReaderInBackground failed: " + String(err));
@@ -385,11 +397,7 @@ export async function restoreReaderForTab(tabId: string): Promise<boolean> {
           if (pdf.type === "reader-unloaded") {
             pdf.type = "reader";
           }
-          for (const win of getMainWindows()) {
-            dispatchVtEvent(win.document, "vertical-tabs:reader-restored", {
-              tabId,
-            });
-          }
+          dispatchToTabWindow(tabId, "vertical-tabs:reader-restored");
         }
       })
       .finally(() => {

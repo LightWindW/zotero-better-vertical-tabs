@@ -4,7 +4,12 @@
 import { config } from "../../../package.json";
 import { getBoolPref, getIntPref } from "../../utils/prefs";
 import { createPeriodicTask } from "./periodicTask";
-import { getOpenedPDFs, getSelectedTabId, getZoteroTabs } from "./itemTracker";
+import {
+  getMainWindows,
+  getOpenedPDFs,
+  getSelectedTabId,
+  getZoteroTabs,
+} from "./itemTracker";
 import { getData } from "./categoryManager";
 
 const PREF_NAMESPACE = config.prefsPrefix;
@@ -27,8 +32,8 @@ function protectCategorizedTabs(): boolean {
   return getBoolPref("verticalTabs.protectCategorizedTabs", true);
 }
 
-function closeTab(tabId: string): void {
-  const tabs = getZoteroTabs();
+function closeTab(tabId: string, doc: Document): void {
+  const tabs = getZoteroTabs(doc);
   if (!tabs) return;
   try {
     tabs.close(tabId);
@@ -37,18 +42,16 @@ function closeTab(tabId: string): void {
   }
 }
 
-function runAutoClose(): void {
-  if (!isEnabled()) return;
-
+function runAutoCloseForWindow(doc: Document): void {
   const days = getDays();
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-  const selectedTabId = getSelectedTabId();
+  const selectedTabId = getSelectedTabId(doc);
 
   const categorizedTabIds = protectCategorizedTabs()
-    ? new Set(getData().categories.flatMap((category) => category.tabIds))
+    ? new Set(getData(doc).categories.flatMap((category) => category.tabIds))
     : null;
 
-  const pdfs = getOpenedPDFs();
+  const pdfs = getOpenedPDFs(doc);
   const toClose: string[] = [];
   for (const pdf of pdfs) {
     if (!pdf.tabId) continue;
@@ -63,7 +66,14 @@ function runAutoClose(): void {
 
   vtLog(`auto-closing ${toClose.length} tab(s) older than ${days} day(s)`);
   for (const tabId of toClose) {
-    closeTab(tabId);
+    closeTab(tabId, doc);
+  }
+}
+
+function runAutoClose(): void {
+  if (!isEnabled()) return;
+  for (const win of getMainWindows()) {
+    runAutoCloseForWindow(win.document);
   }
 }
 

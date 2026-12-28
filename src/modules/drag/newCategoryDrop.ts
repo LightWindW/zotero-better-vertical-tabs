@@ -217,7 +217,7 @@ async function onZoneDrop(doc: Document, e: DragEvent): Promise<void> {
   if (isItemDrag) {
     // Multi-select drop: the whole ordered block lands in the new category.
     if (multiIds?.length) {
-      const entries = buildMultiEntries(multiIds);
+      const entries = buildMultiEntries(multiIds, doc);
       clearTabSelection(doc);
       dispatchVtEvent(doc, "vertical-tabs:create-category-with-items", {
         name,
@@ -225,7 +225,7 @@ async function onZoneDrop(doc: Document, e: DragEvent): Promise<void> {
       });
       return;
     }
-    const byTab = getOpenedPDFs().find((p) => p.tabId === dragData);
+    const byTab = getOpenedPDFs(doc).find((p) => p.tabId === dragData);
     dispatchVtEvent(doc, "vertical-tabs:create-category-with-item", {
       name,
       itemId: byTab ? byTab.itemId : Number(dragData),

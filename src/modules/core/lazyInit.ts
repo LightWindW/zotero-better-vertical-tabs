@@ -16,6 +16,10 @@ import {
   initCategoryHoverCard,
 } from "../ui/categoryHoverCard";
 import {
+  destroyLibraryHoverCard,
+  initLibraryHoverCard,
+} from "../ui/libraryHoverCard";
+import {
   destroySidebar,
   setSidebarVisibility,
   renderSidebarMode,
@@ -134,9 +138,12 @@ export async function initVerticalTabs(
   ) as boolean;
   const visible = enabled;
 
+  // Track and scan THIS window first so per-window category restoration can
+  // match saved layouts by their overlap with this window's open tabs.
+  startTracking(win.document);
+  await refreshOpenedPDFs(win.document);
   await initCategoryManager(win.document);
-  loadStartupReadTimeCandidates(getData());
-  startTracking();
+  loadStartupReadTimeCandidates(getData(win.document));
 
   // Categories only track currently open tabs; dormant/remembered slots have
   // been removed. Any leftover stale tabIds are cleaned up after Zotero finishes
@@ -144,13 +151,14 @@ export async function initVerticalTabs(
 
   initHoverCard(win.document);
   initCategoryHoverCard(win.document);
+  initLibraryHoverCard(win.document);
   setupCategoryDarkMode(win.document);
 
   // Subscribe to render events BEFORE creating sidebar
   subscribeToRenderEvents(
     win.document,
-    () => Promise.resolve(getData()),
-    getOpenedPDFs,
+    () => Promise.resolve(getData(win.document)),
+    () => getOpenedPDFs(win.document),
   );
 
   if (visible) {
@@ -173,11 +181,11 @@ export async function initVerticalTabs(
             // rebuilding the category manager. Restore the persisted clocks
             // before scanning tabs; otherwise stopTracking() has cleared the
             // in-memory maps and every existing tab is stamped with Date.now.
-            await forceReload();
-            const persistedData = getData();
+            await forceReload(w.document);
+            const persistedData = getData(w.document);
             loadLastReadTimes(persistedData.lastReadTimes ?? {});
             loadStartupReadTimeCandidates(persistedData);
-            startTracking();
+            startTracking(w.document);
             setSidebarVisibility(w.document, true);
             initMainPaneDrop(w.document);
             initNewCategoryDrop(w.document);
@@ -188,7 +196,7 @@ export async function initVerticalTabs(
             initLibraryTabsSection(w.document);
             initLibraryTabDrop(w.document);
             // Re-scan existing tabs to re-inject reader VT
-            scanOpenedTabs();
+            await scanOpenedTabs(w.document);
             dispatchVtEvent(w.document, "vertical-tabs:visibility-changed", {
               visible: true,
             });
@@ -201,7 +209,7 @@ export async function initVerticalTabs(
             destroySelectionEvents(w.document);
             destroyTabSelection(w.document);
             destroyMultiDrag(w.document);
-            stopTracking();
+            stopTracking(w.document);
             // Force-restore the native tab bar so the user keeps a tab UI.
             destroyNativeTabBarToggle(w.document);
             destroySidebar(w.document);
@@ -328,13 +336,13 @@ export async function initVerticalTabs(
   }
 
   // Scan existing tabs (immediate attempt — clears and re-scans)
-  await refreshOpenedPDFs();
+  await refreshOpenedPDFs(win.document);
   // Restore categories/order right away so the initial VT render already shows
   // the previous session's layout. Session restore may still be adding tabs, so
   // we run another restore on each retry and a final cleanup at the end.
   restoreCategoriesAtStartup(win.document);
-  loadLastReadTimes(getData().lastReadTimes);
-  applyLastReadTimesToOpenedPDFs();
+  loadLastReadTimes(getData(win.document).lastReadTimes);
+  applyLastReadTimesToOpenedPDFs(win.document);
 
   // Zotero can restore tabs later when a macOS main window is closed and
   // reopened while the application remains running. Keep matching persisted
@@ -352,24 +360,24 @@ export async function initVerticalTabs(
         // reader/tab info when the retry fires. Wait for it before restoring
         // categories or marking startup complete, otherwise the late tabs are
         // classified as newly opened and lose their stored read time.
-        loadStartupReadTimeCandidates(getData());
-        await scanOpenedTabs();
-        applyLastReadTimesToOpenedPDFs();
+        loadStartupReadTimeCandidates(getData(win.document));
+        await scanOpenedTabs(win.document);
+        applyLastReadTimesToOpenedPDFs(win.document);
         // Retry unconditionally. A stable tab count does not mean the tabId ↔
         // itemId mapping is ready, and matching lets categories survive a
         // window close/reopen that assigns fresh tab IDs.
         restoreCategoriesAtStartup(win.document);
-        loadLastReadTimes(getData().lastReadTimes);
-        applyLastReadTimesToOpenedPDFs();
+        loadLastReadTimes(getData(win.document).lastReadTimes);
+        applyLastReadTimesToOpenedPDFs(win.document);
         dispatchVtEvent(win.document, "vertical-tabs:pdfs-changed");
 
         if (index === RETRY_DELAYS.length - 1) {
           // Once session restore is likely complete, do a final restore and mark
           // all subsequently opened tabs as "new" so they are never auto-restored.
           restoreCategoriesAtStartup(win.document);
-          loadLastReadTimes(getData().lastReadTimes);
-          applyLastReadTimesToOpenedPDFs();
-          markStartupRestoreDone();
+          loadLastReadTimes(getData(win.document).lastReadTimes);
+          applyLastReadTimesToOpenedPDFs(win.document);
+          markStartupRestoreDone(win.document);
           cleanupStaleTabIds(win.document);
           initCrossDeviceSync(win.document);
         }
@@ -430,6 +438,7 @@ export function destroyVerticalTabs(win: Window): void {
   unsubscribeFromRenderEvents(win.document);
   destroyHoverCard(win.document);
   destroyCategoryHoverCard(win.document);
+  destroyLibraryHoverCard(win.document);
   teardownCategoryDarkMode(win.document);
   destroyCategoryManager(win.document);
   destroySidebar(win.document);
@@ -444,7 +453,7 @@ export function destroyVerticalTabs(win: Window): void {
   destroyMultiDrag(win.document);
   destroyPreviewState(win.document);
   destroyCategoryPreviewState(win.document);
-  stopTracking();
+  stopTracking(win.document);
 
   // Cancel this window's startup restore retries: they touch win.document and
   // must not fire after the window is destroyed.

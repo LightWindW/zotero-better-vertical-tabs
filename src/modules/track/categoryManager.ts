@@ -18,6 +18,9 @@ import {
   reorderItemInCategory,
   reorderUncategorized,
   saveData,
+  saveWindowData,
+  loadPersistedWindows,
+  PersistedWindowRecord,
   ItemSnapshot,
   ItemTabEntry,
   VerticalTabsData,
@@ -43,6 +46,7 @@ import {
   getLastReadTimes,
   getLastReadItemIds,
   getItemReadTimes,
+  getWindowID,
 } from "./itemTracker";
 import {
   addSavedCategory,
@@ -81,8 +85,126 @@ import {
 
 const PREF_NAMESPACE_CAT = config.prefsPrefix;
 
-let _data: VerticalTabsData | null = null;
+/**
+ * Zotero 11 multi-window: each main window document has its own sidebar data
+ * (categories, uncategorized order, colors, collapsed state). Saving one
+ * window never replaces another window's in-memory layout or file record.
+ */
+const _dataByDoc = new Map<Document, VerticalTabsData>();
+const _claimedRecordIDsByDoc = new Map<Document, string>();
+const _claimedRecordIDs = new Set<string>();
 let _lastAddCatTime = 0;
+
+function getWinForDoc(doc: Document): Window | undefined {
+  return (
+    (doc.defaultView as Window | null) ??
+    getMainWindows().find((w) => w.document === doc) ??
+    getMainWindows()[0]
+  );
+}
+
+function getWindowIDForDoc(doc: Document): string {
+  const win = getWinForDoc(doc);
+  return win ? getWindowID(win) : "";
+}
+
+function isPrimaryDoc(doc: Document): boolean {
+  const primaryDoc = getMainWindows()[0]?.document;
+  return !primaryDoc || primaryDoc === doc;
+}
+
+function getDataForDoc(doc?: Document): VerticalTabsData {
+  if (doc) {
+    const existing = _dataByDoc.get(doc);
+    if (existing) return existing;
+  }
+  const primaryDoc = getMainWindows()[0]?.document;
+  if (primaryDoc) {
+    const primary = _dataByDoc.get(primaryDoc);
+    if (primary) return primary;
+  }
+  const first = _dataByDoc.values().next().value as
+    | VerticalTabsData
+    | undefined;
+  return first ?? createDefaultData();
+}
+
+function setDataForDoc(doc: Document, data: VerticalTabsData): void {
+  _dataByDoc.set(doc, data);
+}
+
+function withLiveReadTimes(data: VerticalTabsData): VerticalTabsData {
+  return {
+    ...data,
+    lastReadTimes: getLastReadTimes(),
+    lastReadItemIds: getLastReadItemIds(),
+    itemReadTimes: getItemReadTimes(),
+  };
+}
+
+function writeDataForDoc(doc: Document, data: VerticalTabsData): Promise<void> {
+  const windowID = getWindowIDForDoc(doc);
+  return windowID ? saveWindowData(windowID, data) : saveData(data);
+}
+
+function claimWindowRecord(doc: Document, record: PersistedWindowRecord): void {
+  const prev = _claimedRecordIDsByDoc.get(doc);
+  if (prev) _claimedRecordIDs.delete(prev);
+  _claimedRecordIDs.add(record.windowID);
+  _claimedRecordIDsByDoc.set(doc, record.windowID);
+}
+
+/**
+ * Pick the persisted layout belonging to THIS window:
+ * 1. Exact `windowID` match (same-session re-init / plugin reload).
+ * 2. Highest itemId overlap with this window's open tabs (Zotero restart
+ *    assigns fresh windowIDs and fresh tabIDs, but restores the same items).
+ * 3. Legacy single-layout file -> primary window only; brand-new windows
+ *    start with an empty category list instead of cloning another window.
+ */
+async function loadInitialDataForDoc(doc: Document): Promise<VerticalTabsData> {
+  const { legacy, windows } = await loadPersistedWindows();
+  const prevClaim = _claimedRecordIDsByDoc.get(doc);
+  if (prevClaim) {
+    _claimedRecordIDs.delete(prevClaim);
+    _claimedRecordIDsByDoc.delete(doc);
+  }
+
+  const available = windows.filter((r) => !_claimedRecordIDs.has(r.windowID));
+  const windowID = getWindowIDForDoc(doc);
+  const exact = windowID
+    ? available.find((r) => r.windowID === windowID)
+    : undefined;
+  if (exact) {
+    claimWindowRecord(doc, exact);
+    return exact.data;
+  }
+
+  const liveItemIds = new Set(getOpenedPDFs(doc).map((p) => p.itemId));
+  let best: PersistedWindowRecord | undefined;
+  let bestScore = 0;
+  for (const record of available) {
+    const recordItemIds = new Set<number>(record.data.uncategorizedItemIds);
+    for (const cat of record.data.categories) {
+      for (const id of cat.itemIds) recordItemIds.add(id);
+    }
+    let score = 0;
+    for (const id of recordItemIds) {
+      if (id && liveItemIds.has(id)) score++;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = record;
+    }
+  }
+  if (best && bestScore > 0) {
+    claimWindowRecord(doc, best);
+    return best.data;
+  }
+
+  if (windows.length === 0 && isPrimaryDoc(doc)) return legacy;
+  return createDefaultData();
+}
 
 interface CategoryHandlers {
   add: EventListener;
@@ -117,14 +239,11 @@ function dispatchDataChanged(doc: Document): void {
 }
 
 async function persist(doc: Document): Promise<void> {
-  if (!_data) return;
-  _data = {
-    ..._data,
-    lastReadTimes: getLastReadTimes(),
-    lastReadItemIds: getLastReadItemIds(),
-    itemReadTimes: getItemReadTimes(),
-  };
-  await saveData(_data);
+  const current = _dataByDoc.get(doc);
+  if (!current) return;
+  const next = withLiveReadTimes(current);
+  _dataByDoc.set(doc, next);
+  await writeDataForDoc(doc, next);
   dispatchVtEvent(doc, "vertical-tabs:sync-local-change");
   dispatchDataChanged(doc);
 }
@@ -174,7 +293,7 @@ function showContextMenu(
       "http://www.w3.org/1999/xhtml",
       "div",
     ) as HTMLElement;
-    const currentColor = _data?.categories.find(
+    const currentColor = getDataForDoc(doc).categories.find(
       (cat) => cat.id === categoryId,
     )?.color;
     // #F2F2F2 is "no color" — show #303030 in dark mode
@@ -190,8 +309,9 @@ function showContextMenu(
     `;
     swatch.addEventListener("click", () => {
       animatePopupClose(menu, () => releaseContextMenuOpen(doc, menuToken));
-      const cat = _data?.categories.find((cat) => cat.id === categoryId);
-      if (cat && _data) {
+      const current = getDataForDoc(doc);
+      const cat = current.categories.find((cat) => cat.id === categoryId);
+      if (cat) {
         // Mark before persist so the render post-processing can replay the
         // old→new color cross-fade on the freshly rendered wrapper.
         markCategoryColorFade(doc, {
@@ -199,14 +319,14 @@ function showContextMenu(
           oldColor: cat.color,
           newColor: c === "#F2F2F2" ? undefined : c,
         });
-        _data = {
-          ..._data,
-          categories: _data.categories.map((cat) =>
+        setDataForDoc(doc, {
+          ...current,
+          categories: current.categories.map((cat) =>
             cat.id === categoryId
               ? { ...cat, color: c === "#F2F2F2" ? undefined : c }
               : cat,
           ),
-        };
+        });
         void persist(doc);
       }
     });
@@ -229,7 +349,7 @@ function showContextMenu(
   });
   renameItem.addEventListener("click", async () => {
     animatePopupClose(menu, () => releaseContextMenuOpen(doc, menuToken));
-    const cat = _data?.categories.find((c) => c.id === categoryId);
+    const cat = getDataForDoc(doc).categories.find((c) => c.id === categoryId);
     const dialogData: { [key: string]: any } = {
       inputValue: cat?.name ?? "",
     };
@@ -283,7 +403,10 @@ function showContextMenu(
     if (dialogData._lastButtonId === "confirm") {
       const newName = (dialogData.inputValue as string) || "";
       if (newName.trim()) {
-        _data = renameCategory(_data!, categoryId, newName.trim());
+        setDataForDoc(
+          doc,
+          renameCategory(getDataForDoc(doc), categoryId, newName.trim()),
+        );
         void persist(doc);
       }
     }
@@ -431,10 +554,11 @@ async function handleSaveCategory(event: Event): Promise<void> {
   const doc =
     (event.target as Node).ownerDocument ?? (event.target as Document);
 
-  const category = _data?.categories.find((c) => c.id === categoryId);
-  if (!category || !_data) return;
+  const data = getDataForDoc(doc);
+  const category = data.categories.find((c) => c.id === categoryId);
+  if (!category) return;
 
-  const ztabs = getZoteroTabs();
+  const ztabs = getZoteroTabs(doc);
   const itemSnapshots: ItemSnapshot[] = [];
   for (let i = 0; i < category.itemIds.length; i++) {
     const itemId = category.itemIds[i];
@@ -462,7 +586,7 @@ async function handleSaveCategory(event: Event): Promise<void> {
     });
   }
 
-  const snapshot = createCategorySnapshot(_data, categoryId, itemSnapshots);
+  const snapshot = createCategorySnapshot(data, categoryId, itemSnapshots);
   if (!snapshot) return;
 
   const collection = await loadSavedCategories();
@@ -497,16 +621,19 @@ async function handleSaveCategory(event: Event): Promise<void> {
  */
 function waitForTrackedTabIds(
   tabIds: string[],
+  doc: Document,
   timeout = 2000,
   interval = 50,
 ): Promise<void> {
   if (!tabIds.length) return Promise.resolve();
   const start = Date.now();
   const poll = (): Promise<void> => {
-    const tracked = new Set(getOpenedPDFs().map((p) => p.tabId));
+    const tracked = new Set(getOpenedPDFs(doc).map((p) => p.tabId));
     if (tabIds.every((id) => tracked.has(id))) return Promise.resolve();
     if (Date.now() - start >= timeout) return Promise.resolve();
-    return new Promise((resolve) => setTimeout(resolve, interval)).then(poll);
+    return new Promise((resolve) => setTimeout(resolve, interval)).then(() =>
+      poll(),
+    );
   };
   return poll();
 }
@@ -528,16 +655,16 @@ function handleExternalDrop(event: Event): void {
   holdRenders(doc);
   void (async () => {
     try {
-      _data = data;
+      setDataForDoc(doc, data);
 
       syncTabOrderToNative(
-        _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-        _data.uncategorizedOrder,
+        data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+        data.uncategorizedOrder,
         { doc, pendingTabIds },
       );
 
       await persist(doc);
-      await waitForTrackedTabIds(pendingTabIds ?? []);
+      await waitForTrackedTabIds(pendingTabIds ?? [], doc);
     } finally {
       releaseRenders(doc);
     }
@@ -545,15 +672,15 @@ function handleExternalDrop(event: Event): void {
 }
 
 /**
- * Prune a closed tabId from in-memory _data. Does not persist to disk;
- * the next normal persist will write the cleaned state.
+ * Prune a closed tabId from THIS window's in-memory data. Does not persist to
+ * disk; the next normal persist will write the cleaned state.
  */
-function cleanupClosedTabId(tabId: string): void {
-  if (!_data) return;
+function cleanupClosedTabId(tabId: string, doc: Document): void {
+  if (!_dataByDoc.has(doc)) return;
   const liveTabIds = new Set(
-    getLiveOpenTabIds().filter((id) => id && id !== tabId),
+    getLiveOpenTabIds(doc).filter((id) => id && id !== tabId),
   );
-  _data = cleanStaleTabIds(_data, liveTabIds);
+  setDataForDoc(doc, cleanStaleTabIds(getDataForDoc(doc), liveTabIds));
 }
 
 function handleShowMoreMenu(event: Event): void {
@@ -584,7 +711,7 @@ async function handleImportCategory(event: Event): Promise<void> {
   const doc =
     (event.target as Node).ownerDocument ?? (event.target as Document);
 
-  if (!_data) return;
+  if (!_dataByDoc.has(doc)) return;
   const collection = await loadSavedCategories();
   const savedCategory = collection.categories.find(
     (c) => c.id === savedCategoryId,
@@ -599,10 +726,12 @@ async function handleImportCategory(event: Event): Promise<void> {
   // slides down).
   holdRenders(doc);
   try {
-    const beforeIds = new Set(_data.categories.map((c) => c.id));
+    const current = getDataForDoc(doc);
+    const beforeIds = new Set(current.categories.map((c) => c.id));
     const { data: newData, result } = await restoreCategory(
-      _data,
+      current,
       savedCategory,
+      doc,
     );
 
     if (!result.success) {
@@ -614,12 +743,13 @@ async function handleImportCategory(event: Event): Promise<void> {
     if (imported) {
       markNewCategoryEntrance(doc, imported.id);
     }
-    _data = newData;
+    setDataForDoc(doc, newData);
     await persist(doc);
 
     syncTabOrderToNative(
-      _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-      _data.uncategorizedOrder,
+      newData.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+      newData.uncategorizedOrder,
+      { doc },
     );
 
     // Let the trailing add-notifiers (itemTracker debounces tab-adds by
@@ -654,7 +784,7 @@ async function handleAddCategory(event: Event): Promise<void> {
     inputId: "vt-add-category-input",
   });
   if (name) {
-    _data = addCategory(_data!, name);
+    setDataForDoc(doc, addCategory(getDataForDoc(doc), name));
     void persist(doc);
   }
 }
@@ -672,18 +802,25 @@ function handleCreateCategoryWithItem(event: Event): void {
   };
   const doc =
     (event.target as Node).ownerDocument ?? (event.target as Document);
-  if (!_data || !name || !name.trim()) return;
+  if (!name || !name.trim()) return;
 
-  const created = addCategoryAtTop(_data, name);
-  _data = assignItemToCategory(created.data, itemId, created.categoryId, tabId);
+  const created = addCategoryAtTop(getDataForDoc(doc), name);
+  const next = assignItemToCategory(
+    created.data,
+    itemId,
+    created.categoryId,
+    tabId,
+  );
+  setDataForDoc(doc, next);
 
   // The persist below triggers a re-render; mark the new category so the
   // render post-processing plays its slide-down + fade-in entrance.
   markNewCategoryEntrance(doc, created.categoryId);
 
   syncTabOrderToNative(
-    _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-    _data.uncategorizedOrder,
+    next.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+    next.uncategorizedOrder,
+    { doc },
   );
   void persist(doc);
 }
@@ -700,21 +837,23 @@ function handleCreateCategoryWithItems(event: Event): void {
   };
   const doc =
     (event.target as Node).ownerDocument ?? (event.target as Document);
-  if (!_data || !name || !name.trim() || !entries?.length) return;
+  if (!name || !name.trim() || !entries?.length) return;
 
-  const created = addCategoryAtTop(_data, name);
-  _data = insertItemsIntoCategoryAt(
+  const created = addCategoryAtTop(getDataForDoc(doc), name);
+  const next = insertItemsIntoCategoryAt(
     created.data,
     created.categoryId,
     entries,
     undefined,
   );
+  setDataForDoc(doc, next);
 
   markNewCategoryEntrance(doc, created.categoryId);
 
   syncTabOrderToNative(
-    _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-    _data.uncategorizedOrder,
+    next.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+    next.uncategorizedOrder,
+    { doc },
   );
   void persist(doc);
 }
@@ -734,22 +873,26 @@ function handleMoveItems(event: Event): void {
   };
   const doc =
     (event.target as Node).ownerDocument ?? (event.target as Document);
-  if (!_data || !entries?.length) return;
+  if (!entries?.length) return;
 
+  const current = getDataForDoc(doc);
+  let next: VerticalTabsData;
   if (categoryId && categoryId !== "__uncategorized__") {
-    _data = insertItemsIntoCategoryAt(
-      _data,
+    next = insertItemsIntoCategoryAt(
+      current,
       categoryId,
       entries,
       insertBeforeTabId,
     );
   } else {
-    _data = insertUncategorizedItemsAt(_data, entries, insertBeforeTabId);
+    next = insertUncategorizedItemsAt(current, entries, insertBeforeTabId);
   }
+  setDataForDoc(doc, next);
 
   syncTabOrderToNative(
-    _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-    _data.uncategorizedOrder,
+    next.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+    next.uncategorizedOrder,
+    { doc },
   );
   void persist(doc);
 }
@@ -764,18 +907,18 @@ function handleAssignItem(event: Event): void {
   const doc =
     (event.target as Node).ownerDocument ?? (event.target as Document);
 
-  if (categoryId === "__uncategorized__") {
-    _data = removeItemFromAllCategories(_data!, itemId, tabId);
-  } else {
-    _data = assignItemToCategory(_data!, itemId, categoryId, tabId);
-  }
+  const current = getDataForDoc(doc);
+  const next =
+    categoryId === "__uncategorized__"
+      ? removeItemFromAllCategories(current, itemId, tabId)
+      : assignItemToCategory(current, itemId, categoryId, tabId);
+  setDataForDoc(doc, next);
 
-  if (_data) {
-    syncTabOrderToNative(
-      _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-      _data.uncategorizedOrder,
-    );
-  }
+  syncTabOrderToNative(
+    next.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+    next.uncategorizedOrder,
+    { doc },
+  );
 
   void persist(doc);
 }
@@ -801,51 +944,47 @@ function handleReorderItem(event: Event): void {
     before: boolean;
   };
 
-  // Find itemId: first from categories, fallback to OpenedPDFs (uncategorized).
+  const doc =
+    (event.target as Node).ownerDocument ?? (event.target as Document);
+  let data = getDataForDoc(doc);
   // Must use the pair at the tab's own index; `itemIds[0]` belongs to the first
-  // row, so moving/reordering any other row used to persist a wrong
-  // tabId <-> itemId pair (wrong item title/icon after a restart).
-  let movedItemId = _data ? findItemIdForTab(_data, tabId) : undefined;
+  // row, so moving/reordering any other row used to persist a wrong pair.
+  let movedItemId = findItemIdForTab(data, tabId);
   if (!movedItemId) {
-    const pdf = getOpenedPDFs().find((p) => p.tabId === tabId);
+    const pdf = getOpenedPDFs(doc).find((p) => p.tabId === tabId);
     movedItemId = pdf?.itemId;
   }
 
   // Use assignItemToCategory to properly move the item (handles itemIds + tabIds)
   if (categoryId && categoryId !== "__uncategorized__") {
-    _data = assignItemToCategory(_data!, movedItemId || 0, categoryId, tabId);
+    data = assignItemToCategory(data, movedItemId || 0, categoryId, tabId);
   } else {
-    _data = removeItemFromAllCategories(_data!, movedItemId || 0, tabId);
+    data = removeItemFromAllCategories(data, movedItemId || 0, tabId);
   }
 
   // Then reorder within the target. "after" resolves to the row right after
-  // the target via the shared helper — previously the uncategorized branch
-  // passed null and dumped the tab at the very END while the green bar
-  // showed the middle position.
+  // the target via the shared helper.
   if (categoryId && categoryId !== "__uncategorized__") {
-    const cat = _data?.categories.find((c) => c.id === categoryId);
+    const cat = data.categories.find((c) => c.id === categoryId);
     const beforeTabId = cat
       ? before
         ? targetTabId
         : resolveAfterInsertBefore(cat.tabIds, targetTabId)
       : null;
-    _data = reorderItemInCategory(_data!, categoryId, tabId, beforeTabId);
+    data = reorderItemInCategory(data, categoryId, tabId, beforeTabId);
   } else {
     const beforeTabId = before
       ? targetTabId
-      : resolveAfterInsertBefore(_data!.uncategorizedOrder, targetTabId);
-    _data = reorderUncategorized(_data!, tabId, movedItemId || 0, beforeTabId);
+      : resolveAfterInsertBefore(data.uncategorizedOrder, targetTabId);
+    data = reorderUncategorized(data, tabId, movedItemId || 0, beforeTabId);
   }
+  setDataForDoc(doc, data);
 
-  const doc =
-    (event.target as Node).ownerDocument ?? (event.target as Document);
-
-  if (_data) {
-    syncTabOrderToNative(
-      _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-      _data.uncategorizedOrder,
-    );
-  }
+  syncTabOrderToNative(
+    data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+    data.uncategorizedOrder,
+    { doc },
+  );
 
   void persist(doc);
 }
@@ -855,24 +994,21 @@ function handleToggleCollapsed(event: Event): void {
     categoryId: string;
     collapsed: boolean;
   };
-  if (!_data) return;
-  _data = {
-    ..._data,
-    categories: _data.categories.map((cat) =>
+  const doc =
+    (event.target as Node).ownerDocument ?? (event.target as Document);
+  const current = _dataByDoc.get(doc);
+  if (!current) return;
+  const next = withLiveReadTimes({
+    ...current,
+    categories: current.categories.map((cat) =>
       cat.id === categoryId ? { ...cat, collapsed } : cat,
     ),
-    // Merge live lastReadTimes like persist() does — this direct saveData
-    // bypasses persist, and writing the stale _data field here reverted the
-    // file's lastReadTimes to an older map (wiping times recorded since
-    // startup: the file-side clobber of the restart-time-reset bug).
-    lastReadTimes: getLastReadTimes(),
-    lastReadItemIds: getLastReadItemIds(),
-    itemReadTimes: getItemReadTimes(),
-  };
+  });
+  setDataForDoc(doc, next);
   // Persist without dispatching data-changed: the UI already toggled the
   // collapsed class in place, and re-rendering the whole container would
   // destroy the DOM element and kill the CSS transition.
-  void saveData(_data);
+  void writeDataForDoc(doc, next);
 }
 
 function cleanupOldCategoryHandlers(doc: Document): void {
@@ -921,8 +1057,9 @@ function cleanupOldCategoryHandlers(doc: Document): void {
 }
 
 export async function initCategoryManager(doc: Document): Promise<void> {
-  _data = await loadData();
-  loadLastReadTimes(_data.lastReadTimes ?? {});
+  const initialData = await loadInitialDataForDoc(doc);
+  setDataForDoc(doc, initialData);
+  loadLastReadTimes(initialData.lastReadTimes ?? {});
 
   cleanupOldCategoryHandlers(doc);
 
@@ -932,9 +1069,11 @@ export async function initCategoryManager(doc: Document): Promise<void> {
     // deleting the category, persisting) runs only after the animation, so
     // the wrapper is already zero-sized when the re-render removes it.
     animateCategoryExit(doc, categoryId, () => {
-      const category = _data?.categories.find((c) => c.id === categoryId);
+      const category = _dataByDoc
+        .get(doc)
+        ?.categories.find((c) => c.id === categoryId);
       if (category && category.tabIds.length > 0) {
-        const ztabs = getZoteroTabs();
+        const ztabs = getZoteroTabs(doc);
         const tabIdsToClose = category.tabIds.filter((tabId) => {
           const tabInfo = ztabs?.getTabInfo(tabId);
           return tabInfo && tabInfo.type !== "library";
@@ -942,14 +1081,12 @@ export async function initCategoryManager(doc: Document): Promise<void> {
         if (tabIdsToClose.length > 0) {
           ztabs?.close(tabIdsToClose);
           // Stop tracking the closing tabs right away (silently). Otherwise
-          // the data-changed re-render below would still see them in
-          // _openedPDFs (the 100ms close-flush has not run) and briefly
-          // resurrect them in the uncategorized area — a visible flash back
-          // to the pre-delete state.
-          removeTabsFromTrackingSilently(tabIdsToClose);
+          // the data-changed re-render below would still see them and briefly
+          // resurrect them in the uncategorized area.
+          removeTabsFromTrackingSilently(tabIdsToClose, doc);
         }
       }
-      _data = deleteCategory(_data!, categoryId);
+      setDataForDoc(doc, deleteCategory(getDataForDoc(doc), categoryId));
       void persist(doc);
     });
   }) as EventListener;
@@ -959,15 +1096,16 @@ export async function initCategoryManager(doc: Document): Promise<void> {
       categoryId: string;
       color: string;
     };
-    if (!_data) return;
-    _data = {
-      ..._data,
-      categories: _data.categories.map((cat) =>
+    const current = _dataByDoc.get(doc);
+    if (!current) return;
+    setDataForDoc(doc, {
+      ...current,
+      categories: current.categories.map((cat) =>
         cat.id === categoryId
           ? { ...cat, color: color === "#F2F2F2" ? undefined : color }
           : cat,
       ),
-    };
+    });
     void persist(doc);
   }) as EventListener;
 
@@ -976,28 +1114,32 @@ export async function initCategoryManager(doc: Document): Promise<void> {
       categoryId: string;
       insertBeforeCategoryId: string | null;
     };
-    if (!_data) return;
-    _data = reorderCategories(_data, categoryId, insertBeforeCategoryId);
+    const current = _dataByDoc.get(doc);
+    if (!current) return;
+    const next = reorderCategories(current, categoryId, insertBeforeCategoryId);
+    setDataForDoc(doc, next);
 
     syncTabOrderToNative(
-      _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-      _data.uncategorizedOrder,
+      next.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+      next.uncategorizedOrder,
+      { doc },
     );
 
     void persist(doc);
   }) as EventListener;
 
   const requestSyncOrderHandler: EventListener = (() => {
-    if (!_data) return;
+    const current = _dataByDoc.get(doc);
+    if (!current) return;
     syncTabOrderToNative(
-      _data.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
-      _data.uncategorizedOrder,
+      current.categories.map((c) => ({ order: c.order, tabIds: c.tabIds })),
+      current.uncategorizedOrder,
       { doc },
     );
   }) as EventListener;
 
   const forceReloadHandler: EventListener = (async () => {
-    _data = await loadData();
+    await forceReload(doc);
     dispatchDataChanged(doc);
   }) as EventListener;
 
@@ -1017,7 +1159,7 @@ export async function initCategoryManager(doc: Document): Promise<void> {
     externalDrop: handleExternalDrop,
     tabClosed: ((e: CustomEvent) => {
       const { tabId } = e.detail as { tabId: string };
-      cleanupClosedTabId(tabId);
+      cleanupClosedTabId(tabId, doc);
     }) as EventListener,
     requestSync: requestSyncOrderHandler,
     showMoreMenu: handleShowMoreMenu,
@@ -1093,52 +1235,83 @@ export function destroyCategoryManager(doc: Document): void {
   menuCloseCleanups.delete(doc);
   const menu = doc.getElementById("vertical-tabs-context-menu");
   menu?.remove();
-  _data = null;
+  _dataByDoc.delete(doc);
+  const claimed = _claimedRecordIDsByDoc.get(doc);
+  if (claimed) _claimedRecordIDs.delete(claimed);
+  _claimedRecordIDsByDoc.delete(doc);
 }
 
-export function getData(): VerticalTabsData {
-  return _data ?? createDefaultData();
+export function getData(doc?: Document): VerticalTabsData {
+  return getDataForDoc(doc);
 }
 
 export async function applySyncedData(
   data: VerticalTabsData,
   doc?: Document,
 ): Promise<void> {
-  _data = data;
-  await saveData(data);
   if (doc) {
+    setDataForDoc(doc, data);
+    await writeDataForDoc(doc, data);
     dispatchDataChanged(doc);
     return;
   }
+  for (const key of _dataByDoc.keys()) setDataForDoc(key, data);
+  await saveData(data);
   for (const win of getMainWindows()) dispatchDataChanged(win.document);
 }
 
 export function cleanupStaleTabIds(doc?: Document): void {
-  if (!_data) return;
-  const liveTabIds = new Set(getLiveOpenTabIds(doc).filter((id) => id));
-  // cleanStaleTabIds always returns a new object, so the cleaned result is
-  // always committed (and persisted) here.
-  _data = cleanStaleTabIds(_data, liveTabIds);
-  void persist(doc ?? getMainWindows()[0]?.document);
+  const targetDoc = doc ?? getMainWindows()[0]?.document;
+  if (!targetDoc) return;
+  const current = _dataByDoc.get(targetDoc);
+  if (!current) return;
+  const liveTabIds = new Set(getLiveOpenTabIds(targetDoc).filter((id) => id));
+  setDataForDoc(targetDoc, cleanStaleTabIds(current, liveTabIds));
+  void persist(targetDoc);
 }
 
 export function restoreCategoriesAtStartup(doc?: Document): void {
-  if (!_data) return;
-  const entries = getNonNewLiveEntries();
+  const targetDoc = doc ?? getMainWindows()[0]?.document;
+  if (!targetDoc) return;
+  const current = _dataByDoc.get(targetDoc);
+  if (!current) return;
+  const entries = getNonNewLiveEntries(targetDoc);
   if (entries.length === 0) return;
-  const restored = restoreCategoryTabIdsAndOrder(_data, entries);
-  if (restored === _data) return;
-  _data = restored;
-  // Persist() merges the latest _lastReadTimes over _data.lastReadTimes. We
+  const restored = restoreCategoryTabIdsAndOrder(current, entries);
+  if (restored === current) return;
+  setDataForDoc(targetDoc, restored);
+  // Persist() merges the latest _lastReadTimes over restored.lastReadTimes. We
   // must first load the migrated lastReadTimes into itemTracker so that
   // getLastReadTimes() returns the new tabId keys; otherwise the migrated keys
   // would be overwritten with the stale keys still in memory.
-  loadLastReadTimes(_data.lastReadTimes);
-  void persist(doc ?? getMainWindows()[0]?.document);
+  loadLastReadTimes(restored.lastReadTimes);
+  void persist(targetDoc);
 }
 
-export async function forceReload(): Promise<void> {
-  _data = await loadData();
+export async function forceReload(doc?: Document): Promise<void> {
+  if (!doc) {
+    const data = await loadData();
+    const primaryDoc = getMainWindows()[0]?.document;
+    if (primaryDoc) setDataForDoc(primaryDoc, data);
+    return;
+  }
+  const windowID = getWindowIDForDoc(doc);
+  const { legacy, windows } = await loadPersistedWindows();
+  const found = windowID
+    ? windows.find((r) => r.windowID === windowID)
+    : undefined;
+  if (found) {
+    setDataForDoc(doc, found.data);
+    return;
+  }
+  // Clear-data reset (or legacy file without per-window records): reload the
+  // file's top-level layout for the primary window and empty for others.
+  if (windows.length === 0) {
+    setDataForDoc(doc, isPrimaryDoc(doc) ? legacy : createDefaultData());
+    const prevClaim = _claimedRecordIDsByDoc.get(doc);
+    if (prevClaim) _claimedRecordIDs.delete(prevClaim);
+    _claimedRecordIDsByDoc.delete(doc);
+  }
 }
 
 const DEFAULT_COLORS = [

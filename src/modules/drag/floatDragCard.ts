@@ -740,6 +740,18 @@ function toFloatRect(r: DOMRect): FloatRect {
  * which never swap into the list. Copy layout/typography properties and keep
  * absolutely-positioned decorations out of flow.
  */
+/** True when the sidebar is a collapsed floating strip (manual-expand strip
+ * or an unexpanded auto-expand strip) — rows there show icon/chevron only. */
+function isCollapsedStripDrag(doc: Document): boolean {
+  const sidebar = doc.getElementById(SIDEBAR_ID_LITERAL);
+  if (!sidebar) return false;
+  return (
+    sidebar.classList.contains("vertical-tabs-sidebar-floating") &&
+    !sidebar.classList.contains("vertical-tabs-sidebar-expanded") &&
+    !sidebar.classList.contains("vertical-tabs-sidebar-minimal")
+  );
+}
+
 function buildDecorativeClone(
   doc: Document,
   sourceRow: HTMLElement,
@@ -849,6 +861,7 @@ function buildDecorativeClone(
     "vt-sidebar-row-hover",
   );
   card.classList.add("vt-drag-float-card");
+  if (isCollapsedStripDrag(doc)) card.classList.add("vt-float-strip-card");
   card.style.boxSizing = "border-box";
   card.style.margin = "0";
   card.style.width = `${rect.width}px`;
@@ -1026,6 +1039,7 @@ function prepareOriginalRowCard(
   sourceRow.style.removeProperty("--vt-ripple-delay");
   sourceRow.classList.add("vt-drag-float-card");
   if (kind === "category") sourceRow.classList.add("vt-drag-float-category");
+  if (isCollapsedStripDrag(doc)) sourceRow.classList.add("vt-float-strip-card");
   sourceRow.style.cssText = "";
   sourceRow.style.position = "fixed";
   sourceRow.style.left = "0px";
@@ -2024,7 +2038,11 @@ function restoreElNaturalInlineStyle(
   el: HTMLElement,
   isCategory: boolean,
 ): void {
-  el.classList.remove("vt-drag-float-card", "vt-drag-float-category");
+  el.classList.remove(
+    "vt-drag-float-card",
+    "vt-drag-float-category",
+    "vt-float-strip-card",
+  );
   el.style.cssText = c.savedCssText;
   if (c.savedDraggable !== null) {
     el.setAttribute("draggable", c.savedDraggable);
@@ -2039,6 +2057,7 @@ function restoreElNaturalInlineStyle(
         cls &&
         cls !== "vt-drag-float-card" &&
         cls !== "vt-drag-float-category" &&
+        cls !== "vt-float-strip-card" &&
         cls !== "dragging" &&
         cls !== "vt-drag-source-collapsed" &&
         cls !== "vt-library-source-collapsed" &&

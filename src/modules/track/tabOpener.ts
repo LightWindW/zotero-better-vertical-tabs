@@ -1,12 +1,17 @@
 import { getZoteroTabs } from "./itemTracker";
 import { getItemDisplayTitle } from "../utils/itemTitle";
 
-function getMainWindow(): _ZoteroTypes.MainWindow | undefined {
+function getMainWindow(doc?: Document): _ZoteroTypes.MainWindow | undefined {
+  if (doc?.defaultView) return doc.defaultView as _ZoteroTypes.MainWindow;
+  if (doc) {
+    const matched = Zotero.getMainWindows().find((w) => w.document === doc);
+    if (matched) return matched as _ZoteroTypes.MainWindow;
+  }
   return Zotero.getMainWindows()[0] as _ZoteroTypes.MainWindow | undefined;
 }
 
-function getZoteroPane(): _ZoteroTypes.ZoteroPane | undefined {
-  return getMainWindow()?.ZoteroPane_Local;
+function getZoteroPane(doc?: Document): _ZoteroTypes.ZoteroPane | undefined {
+  return getMainWindow(doc)?.ZoteroPane_Local;
 }
 
 function delay(ms: number): Promise<void> {
@@ -71,11 +76,15 @@ export async function openItemAsNewTab(
       });
       tabId = newTab.id;
     } else if (type === "reader") {
+      // Pass ownerWindow explicitly: Zotero 11 multi-window would otherwise
+      // open the reader in whichever main window is currently active.
+      const ownerWindow = getMainWindow(options.doc);
       const reader = (await Zotero.Reader.open(item.id, undefined, {
         title,
         openInBackground,
         allowDuplicate: true,
-      })) as _ZoteroTypes.ReaderInstance | void;
+        ...(ownerWindow ? { window: ownerWindow } : {}),
+      } as any)) as _ZoteroTypes.ReaderInstance | void;
       tabId = reader?.tabID;
 
       if (reader && tabId) {
@@ -83,7 +92,7 @@ export async function openItemAsNewTab(
         reader.updateTitle();
       }
     } else if (type === "note") {
-      const zp = getZoteroPane();
+      const zp = getZoteroPane(options.doc);
       if (!zp) {
         ztoolkit.log("[vt-tab-opener] ZoteroPane not available");
         return undefined;

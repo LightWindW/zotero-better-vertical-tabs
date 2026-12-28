@@ -75,9 +75,9 @@ export function refreshRelativeTimes(doc: Document): void {
     if (!tabId) return;
     const timeEl = row.querySelector(".vertical-tabs-item-time");
     if (!timeEl) return;
-    const pdf = getOpenedPDFByTabId(tabId);
+    const pdf = getOpenedPDFByTabId(tabId, doc);
     if (pdf) {
-      timeEl.textContent = formatRowTime(pdf);
+      timeEl.textContent = formatRowTime(pdf, doc);
     }
   });
 }
@@ -133,10 +133,10 @@ export function updateActiveTabRow(doc: Document, tabId: string): void {
       return;
     }
     row.classList.add("active");
-    const pdf = getOpenedPDFByTabId(tabId);
+    const pdf = getOpenedPDFByTabId(tabId, doc);
     const timeEl = row.querySelector(".vertical-tabs-item-time");
     if (pdf && timeEl) {
-      timeEl.textContent = formatRowTime(pdf);
+      timeEl.textContent = formatRowTime(pdf, doc);
     }
     updateActiveCategoryHighlight(doc);
   };
