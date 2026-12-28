@@ -223,10 +223,11 @@ describe("drag preview metrics", function () {
       assert.equal(getPlaceholderHeight(doc, empty), 44);
     });
 
-    it("drops the extra inter-row gap for the drag's OWN container", function () {
+    it("includes the collapsed inter-row gap for the drag's OWN container too", function () {
       const doc = fakeDoc();
-      // Same container: the collapsed source row sits inside it. Collapsing
-      // keeps the margins around it apart, so re-inserting only adds the row.
+      // Same container: the collapsed source proxy is height:0; margin:0, so
+      // the neighbouring 4px margins merge into one 4px gap and the layout
+      // loses row + gap. Restoring the row therefore needs 55 + 4 = 59 too.
       const own = fakeItems([
         fakeRow(47),
         fakeRow(55, { collapsed: true }),
@@ -235,7 +236,7 @@ describe("drag preview metrics", function () {
       own.dataset.categoryId = "cat-1";
       setDraggedRowHeight(doc, 55);
       setDragSourceCategoryId(doc, "cat-1");
-      assert.equal(getPlaceholderHeight(doc, own), 55);
+      assert.equal(getPlaceholderHeight(doc, own), 59);
 
       // Another container: the dropped row brings one new collapsed gap.
       const other = fakeItems([fakeRow(47), fakeRow(47)]);
@@ -260,7 +261,7 @@ describe("drag preview metrics", function () {
         fakeRow(47),
       ]);
       after.dataset.categoryId = "cat-1";
-      assert.equal(getContainerPreviewDelta(doc, after), 55);
+      assert.equal(getContainerPreviewDelta(doc, after), 59);
 
       // Other container: full placeholder (row + inter-row gap).
       const other = fakeItems([fakeRow(47), fakeRow(47)]);

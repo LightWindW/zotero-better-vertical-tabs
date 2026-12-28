@@ -75,7 +75,7 @@ export function showSyncMenu(doc: Document, anchorEl: HTMLElement): void {
       padding: 8px 16px;
       height: 34px;
       box-sizing: border-box;
-      cursor: ${enabled ? "pointer" : "default"};
+      cursor: default;
       white-space: nowrap;
       font-family: message-box;
       ${enabled ? "" : "opacity: 0.5;"}
@@ -164,7 +164,7 @@ export function showSyncMenu(doc: Document, anchorEl: HTMLElement): void {
       font: inherit;
       text-align: left;
       padding: 8px 16px;
-      cursor: pointer;
+      cursor: default;
     `;
     hideButton.addEventListener("mouseenter", () => {
       hideButton.style.background = colors.hoverBg;

@@ -32,16 +32,35 @@
  * - `isFloatDragActive` stays true for the WHOLE handoff so post-drop renders
  *   skip `playMultiTabRelease` (`vt-drop-settle` starts at translateY(-6px)
  *   and used to poison the measured target top, shifting the card ~5px up).
- * - The original row flies from scale(0.9) to scale(1) on its real destination
- *   row's exact border-box rect, then replaces that real row atomically and
- *   restores its natural classes/inline styles. Only box-shadow/background
- *   settle smoothly — text never crossfades, never double-renders.
+ * - Flight starts synchronously in `finishFloatDrag` and moves (x, y) to the
+ *   target via a deterministic cubic ease-out curve in rAF. Live target-rect
+ *   retargets only rebase the curve's origin (never jump current position).
+ * - Once near the destination (past fadeStartRatio of flight time) ONLY the card
+ *   surface (background-color alpha, box-shadow color alpha, outline-color alpha)
+ *   fades out via ease-out, reaching surface alpha 0 on the exact frame it
+ *   arrives — handoff happens atomically inside that same rAF callback.
+ *   Card opacity and inner text/icons stay at opacity 1 the entire time (both
+ *   entrance and release); only shadow color alpha changes, never geometry.
+ *   FLIP runs only when residual error exceeds 2px.
  */
 
 import { isDarkMode } from "../render/colorUtils";
-import { cancelCategoryCollapseAnimation } from "../render/categoryCollapse";
+import { setCategoryHandoffRenderHold } from "../render/dragRenderGate";
+import {
+  cancelCategoryCollapseAnimation,
+  toggleCategoryCollapseAnimated,
+} from "../render/categoryCollapse";
 import { syncItemCloseButtonColor } from "../render/categoryTheme";
 import { applyInitialSourceSlotPreview } from "./dropPreview";
+import {
+  CATEGORY_ITEMS_FOLD_MS,
+  noteExpandedCategoryDragFlow,
+} from "./categoryDragSource";
+import {
+  clearCategoryGapPreview,
+  getCategoryGapInsertBefore,
+  getCategoryGapLandingRect,
+} from "./categoryGapPreview";
 import {
   clearLineCollapseExits,
   playLineCollapseExit,
@@ -57,40 +76,35 @@ const SIDEBAR_ID_LITERAL = "better-vertical-tabs-vertical-tabs-sidebar";
 
 type FloatKind = "item" | "library" | "category";
 
-export const FLOAT_CARD_SCALE = 0.9;
-/** Pulled slightly aside (right) so it sits off the landing slot and follows the hand. */
+/** 1:1 unscaled card so text never blurs and landing scale equals drag scale. */
+export const FLOAT_CARD_SCALE = 1;
+/** Final pull-aside target (converged progressively from 0 at drag start). */
 export const FLOAT_PULL_ASIDE_PX = 12;
-/** Lifted slightly up relative to the grab point (negative = upward). */
+/** Final lift target (negative = upward; converged progressively from 0). */
 export const FLOAT_LIFT_Y_PX = -8;
+/** Entrance ease-out fade for white rounded surface + shadow together (ms). */
+export const FLOAT_ENTRANCE_EASE_OUT_MS = 100;
+/** Post-entrance ease-out ramp for the (12, -8) pull/lift offsets (ms). */
+export const FLOAT_OFFSET_EASE_OUT_MS = 140;
 /** At most three stacked cards (1 grabbed on top + up to 2 underneath). */
 export const MAX_STACK_CARDS = 3;
 /** Tight offsets per deeper layer so stacked cards just peek out underneath. */
 export const STACK_OFFSET_X_PX = 3;
 export const STACK_OFFSET_Y_PX = 5;
-/** Grow + spring into the placement slot BEFORE swapping back into the list. */
-export const FLOAT_FLIGHT_MS = 280;
-export const FLOAT_FADE_MS = 160;
-/** Entrance rounded-card fade-in duration (ms). */
-export const FLOAT_ENTRANCE_FADE_MS = 180;
-/** Card background/shadow start dissolving at this fraction of the flight. */
-export const SURFACE_FADE_START_RATIO = 0.5;
-/**
- * Spring easing with a gentle overshoot (~5% peak) that settles to 1 —
- * used for the landing / cancel-return flight ("every item springs into its
- * new place" from kubai-drag-ripple, with enough bounce to feel elastic).
- */
-export const FLOAT_SPRING_EASING =
-  "linear(0, 0.06, 0.17, 0.32, 0.5, 0.68, 0.85, 0.98, 1.045, 1.05, 1.035, 1.012, 1.001, 0.997, 1)";
-const FLOAT_SPRING_FALLBACK_EASING = "cubic-bezier(0.3, 1.35, 0.5, 1)";
+/** Release flight position ease-out duration (ms). */
+export const FLOAT_FLIGHT_EASE_OUT_MS = 280;
+/** Duration of the drag-start items skirt fold-up for expanded categories. */
+const CATEGORY_SKIRT_COLLAPSE_MS = CATEGORY_ITEMS_FOLD_MS;
+/** Flight progress fraction where ease-out fade-out starts ("near home"). */
+export const FLOAT_FLIGHT_FADE_START_RATIO = 0.55;
+/** Residual delta (px) above which handoff runs a fallback FLIP correction. */
+export const HANDOFF_FLIP_TOLERANCE_PX = 2;
 /** Proxy class for the collapsed source slot (shares the collapsed CSS rule). */
 export const SOURCE_PROXY_ATTR = "data-vt-source-proxy";
-/** Invisible spacer class animating height open on cancel/invalid-drop return. */
+/** Invisible spacer class for the fixed-height cancel return placeholder. */
 export const RETURN_SLOT_CLASS = "vt-drag-return-slot";
 export const HIDDEN_ROW_ATTR = "data-vt-card-hidden";
-const FLIGHT_MAX_WAIT_FOR_RENDER_MS = 56;
-const FLIGHT_SETTLE_PAD_MS = 24;
-const HANDOFF_SAFETY_MS = 1200;
-export const FOLLOW_TICK_MS = 16;
+const HANDOFF_SAFETY_MS = 1600;
 /** Global cursor marker on <html>: requests the grab-hand cursor everywhere. */
 export const FLOAT_CURSOR_CLASS = "vt-drag-cursor";
 
@@ -108,14 +122,7 @@ export interface FloatRect {
   height: number;
 }
 
-export interface LayerMotion {
-  /** Exponential time constant (ms) for the follow loop — smaller = tighter. */
-  followTauMs: number;
-  /** Tiny stagger on landing/cancel so layers arrive in a quick cascade. */
-  flightDelayMs: number;
-}
-
-function round2(n: number): number {
+export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
@@ -136,21 +143,26 @@ export function computeStackCardCount(draggedCount: number): number {
   return Math.min(MAX_STACK_CARDS, Math.floor(draggedCount));
 }
 
-/** Top-left + scale(0.9) with transform-origin 0 0. */
+/**
+ * 1:1 pointer-anchored pose with explicit (possibly progressive) pull/lift
+ * offsets and transform-origin 0 0. Pointer never low-pass filtered.
+ */
 export function computeFloatCardPose(
   pointerX: number,
   pointerY: number,
   grabX: number,
   grabY: number,
   scale: number = FLOAT_CARD_SCALE,
+  pullX: number = FLOAT_PULL_ASIDE_PX,
+  liftY: number = FLOAT_LIFT_Y_PX,
 ): FloatCardPose {
-  const x = pointerX - grabX * scale + FLOAT_PULL_ASIDE_PX;
-  const y = pointerY - grabY * scale + FLOAT_LIFT_Y_PX;
+  const x = pointerX - grabX * scale + pullX;
+  const y = pointerY - grabY * scale + liftY;
   return {
     x,
     y,
     scale,
-    transform: `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${scale})`,
+    transform: `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(scale)})`,
   };
 }
 
@@ -165,33 +177,285 @@ export function computeStackedCardPose(
     x,
     y,
     scale: basePose.scale,
-    transform: `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${basePose.scale})`,
+    transform: `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(basePose.scale)})`,
   };
 }
 
-/** Target border-box height for the returning tab's expanding slot. */
+/** Target border-box height for the returning tab's static slot. */
 export function computeReturnSlotTargetHeight(sourceHeight: number): number {
   return round2(Math.max(0, sourceHeight));
 }
 
-/**
- * Frame-rate-independent exponential smoothing factor for one tick.
- * Never holds still for a fixed delay window, so trailing layers never
- * start-stop between pointer events.
- */
-export function computeLerpAlpha(dtMs: number, tauMs: number): number {
-  if (dtMs <= 0) return 0;
-  if (tauMs <= 0) return 1;
-  return 1 - Math.exp(-dtMs / tauMs);
+/** Cubic ease-out curve: fast start, gentle asymptotic arrival (no overshoot). */
+export function easeOutCubic(t: number): number {
+  const u = clamp(t, 0, 1);
+  return 1 - (1 - u) * (1 - u) * (1 - u);
 }
 
-/** Small time constants so trailing is subtle: 8 / 18 / 28ms. */
-export function computeLayerMotion(layerIndex: number): LayerMotion {
-  const layer = Math.max(0, Math.floor(layerIndex));
+export interface CardSurfacePaint {
+  backgroundColor: string;
+  boxShadow: string;
+  outlineColor: string;
+}
+
+/**
+ * Multiply ONLY a CSS color's alpha channel by factor in [0, 1] (rgb/hex values
+ * are untouched). Handles rgb()/rgba()/hex/transparent and falls back to
+ * color-mix for modern color spaces so lengths/shadow geometry never change.
+ */
+export function scaleCssColorAlpha(color: string, factor: number): string {
+  const k = clamp(factor, 0, 1);
+  const c = (color || "").trim();
+  if (k >= 1) return c;
+  if (!c || c.toLowerCase() === "transparent") return "rgba(0, 0, 0, 0)";
+  const rgbMatch = c.match(/^rgba?\(\s*([^)]+)\)$/i);
+  if (rgbMatch) {
+    const parts = rgbMatch[1].split(",").map((p) => p.trim());
+    if (parts.length >= 3) {
+      const baseA = parts.length >= 4 ? parseFloat(parts[3]) : 1;
+      const a = round3((Number.isFinite(baseA) ? baseA : 1) * k);
+      return `rgba(${parts[0]}, ${parts[1]}, ${parts[2]}, ${a})`;
+    }
+  }
+  if (c.startsWith("#")) {
+    const hex = c.slice(1);
+    const ex = (s: string) => s + s;
+    if (hex.length === 3 || hex.length === 4) {
+      const r = parseInt(ex(hex[0]), 16);
+      const g = parseInt(ex(hex[1]), 16);
+      const b = parseInt(ex(hex[2]), 16);
+      const a = hex.length === 4 ? parseInt(ex(hex[3]), 16) / 255 : 1;
+      return `rgba(${r}, ${g}, ${b}, ${round3(a * k)})`;
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+      return `rgba(${r}, ${g}, ${b}, ${round3(a * k)})`;
+    }
+  }
+  return `color-mix(in srgb, ${c} ${Math.round(k * 1000) / 10}%, transparent)`;
+}
+
+/**
+ * Scale alpha of each color inside a CSS box-shadow list while keeping x/y/blur/
+ * spread lengths (and inset keyword) byte-identical — shadow appearance fades
+ * without ever shifting or growing the rounded rectangle.
+ */
+export function scaleBoxShadowAlpha(boxShadow: string, factor: number): string {
+  const k = clamp(factor, 0, 1);
+  const bs = (boxShadow || "").trim();
+  if (k >= 1) return bs || "none";
+  if (!bs || bs === "none") return "none";
+  const layers: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of bs) {
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      layers.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) layers.push(cur.trim());
+  const colorRe = /(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8}\b)/i;
+  return layers
+    .map((layer) => layer.replace(colorRe, (m) => scaleCssColorAlpha(m, k)))
+    .join(", ");
+}
+
+function parseCssColorRgba(color: string): [number, number, number, number] | null {
+  const c = (color || "").trim().toLowerCase();
+  if (!c) return null;
+  if (c === "transparent") return [0, 0, 0, 0];
+  const rgbMatch = c.match(/^rgba?\(\s*([^)]+)\)$/i);
+  if (rgbMatch) {
+    const inner = rgbMatch[1].replace(/\//g, ",");
+    const parts = inner
+      .split(/[,\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length < 3) return null;
+    const rgb = parts.slice(0, 3).map((p) => parseFloat(p));
+    const a = parts.length >= 4 ? parseFloat(parts[3]) : 1;
+    if (rgb.some((n) => !Number.isFinite(n)) || !Number.isFinite(a)) return null;
+    return [rgb[0], rgb[1], rgb[2], a];
+  }
+  if (c.startsWith("#")) {
+    const hex = c.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      const r = parseInt(hex[0] + hex[0], 16);
+      const g = parseInt(hex[1] + hex[1], 16);
+      const b = parseInt(hex[2] + hex[2], 16);
+      const a = hex.length === 4 ? parseInt(hex[3] + hex[3], 16) / 255 : 1;
+      return [r, g, b, a];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+      if ([r, g, b].some((n) => Number.isNaN(n))) return null;
+      return [r, g, b, a];
+    }
+  }
+  return null;
+}
+
+export const FLOAT_PLAIN_BG_LIGHT = "#F2F2F2";
+export const FLOAT_PLAIN_BG_DARK = "#303030";
+export const FLOAT_CARD_BG_VAR = "--vt-float-card-bg";
+
+/**
+ * Float card background override for an item row:
+ * - Highlighted (.active) tab -> null (NO override): default material
+ *   background in light mode (white), #626262 in dark mode (via CSS rule).
+ * - Non-highlighted tab -> #F2F2F2 (light) / #303030 (dark).
+ */
+export function computeItemCardBackgroundOverride(
+  isHighlighted: boolean,
+  dark: boolean,
+): string | null {
+  if (isHighlighted) return null;
+  return dark ? FLOAT_PLAIN_BG_DARK : FLOAT_PLAIN_BG_LIGHT;
+}
+
+/**
+ * True when the source row's OWN background is already opaque and the exact
+ * same color as the float card's target background. In that case fading the
+ * card's background alpha from 0 would momentarily reveal the darker sidebar
+ * gray through the card — a fake background color change. Keeping background
+ * solid (alpha 1) while ONLY fading shadow/outline avoids that entirely.
+ */
+export function shouldKeepCardBackgroundSolid(
+  sourceBackgroundColor: string,
+  cardBackgroundColor: string,
+): boolean {
+  const s = parseCssColorRgba(sourceBackgroundColor);
+  const t = parseCssColorRgba(cardBackgroundColor);
+  if (!s || !t) return false;
+  if (s[3] < 0.99 || t[3] < 0.99) return false;
+  return (
+    Math.abs(s[0] - t[0]) <= 1 &&
+    Math.abs(s[1] - t[1]) <= 1 &&
+    Math.abs(s[2] - t[2]) <= 1
+  );
+}
+
+/**
+ * Surface-only paint at fade factor k: text/children opacity never involved.
+ * When `keepBackgroundSolid` is true, background keeps its full-strength color
+ * and only box-shadow / outline alpha scale with `factor`.
+ */
+export function computeSurfacePaintAtAlpha(
+  surface: CardSurfacePaint,
+  factor: number,
+  keepBackgroundSolid: boolean = false,
+): CardSurfacePaint {
   return {
-    followTauMs: 8 + layer * 10,
-    flightDelayMs: layer * 10,
+    backgroundColor: keepBackgroundSolid
+      ? surface.backgroundColor
+      : scaleCssColorAlpha(surface.backgroundColor, factor),
+    boxShadow: scaleBoxShadowAlpha(surface.boxShadow, factor),
+    outlineColor: scaleCssColorAlpha(surface.outlineColor, factor),
   };
+}
+
+/**
+ * Entrance ease-out surface alpha factor shared by background, rounded corners
+ * and shadow simultaneously (applied to surface paint, NEVER card opacity).
+ */
+export function computeEntranceSurfaceOpacity(
+  elapsedMs: number,
+  durationMs: number = FLOAT_ENTRANCE_EASE_OUT_MS,
+): number {
+  if (durationMs <= 0) return 1;
+  return easeOutCubic(elapsedMs / durationMs);
+}
+
+/**
+ * Pull-aside / lift offsets during entrance + settle:
+ * - Pinned at (0, 0) for the entire entrance fade so shadow appearance never
+ *   shifts the card's position relative to sourceRect.
+ * - After the entrance completes, ease-out ramps to (FLOAT_PULL_ASIDE_PX,
+ *   FLOAT_LIFT_Y_PX) over offsetRampMs.
+ */
+export function computeEntranceOffsets(
+  elapsedMs: number,
+  entranceMs: number = FLOAT_ENTRANCE_EASE_OUT_MS,
+  offsetRampMs: number = FLOAT_OFFSET_EASE_OUT_MS,
+): { offX: number; offY: number } {
+  if (elapsedMs <= entranceMs) return { offX: 0, offY: 0 };
+  const r = easeOutCubic((elapsedMs - entranceMs) / offsetRampMs);
+  return {
+    offX: FLOAT_PULL_ASIDE_PX * r,
+    offY: FLOAT_LIFT_Y_PX * r,
+  };
+}
+
+/** Eased flight position progress in [0, 1]; exactly 1 at durationMs. */
+export function computeFlightProgress(
+  elapsedMs: number,
+  durationMs: number = FLOAT_FLIGHT_EASE_OUT_MS,
+): number {
+  if (durationMs <= 0) return 1;
+  return easeOutCubic(elapsedMs / durationMs);
+}
+
+/** Position along the ease-out curve from origin to target. */
+export function computeFlightPosition(
+  startX: number,
+  startY: number,
+  targetX: number,
+  targetY: number,
+  easedProgress: number,
+): { x: number; y: number } {
+  const e = clamp(easedProgress, 0, 1);
+  return {
+    x: startX + (targetX - startX) * e,
+    y: startY + (targetY - startY) * e,
+  };
+}
+
+/**
+ * Rebase the curve origin when the live target rect changes mid-flight so the
+ * card's current position never jumps and it still lands on the new target.
+ */
+export function rebaseFlightOrigin(
+  posX: number,
+  posY: number,
+  nextTargetX: number,
+  nextTargetY: number,
+  easedProgress: number,
+): { startX: number; startY: number } {
+  const e = clamp(easedProgress, 0, 1);
+  if (e >= 1) return { startX: posX, startY: posY };
+  return {
+    startX: (posX - nextTargetX * e) / (1 - e),
+    startY: (posY - nextTargetY * e) / (1 - e),
+  };
+}
+
+/**
+ * Surface alpha factor during release flight: 1 until fadeStartRatio of the
+ * flight duration, then ease-out down to 0 at arrival (durationMs). Applied
+ * only to background/shadow/outline alpha — text stays opacity 1 throughout.
+ */
+export function computeFlightOpacity(
+  elapsedMs: number,
+  durationMs: number = FLOAT_FLIGHT_EASE_OUT_MS,
+  fadeStartRatio: number = FLOAT_FLIGHT_FADE_START_RATIO,
+): number {
+  if (durationMs <= 0) return 0;
+  const u = clamp(elapsedMs / durationMs, 0, 1);
+  const ratio = clamp(fadeStartRatio, 0, 0.999);
+  if (u <= ratio) return 1;
+  const f = clamp((u - ratio) / (1 - ratio), 0, 1);
+  return 1 - easeOutCubic(f);
 }
 
 /** Landing border-box rect centered vertically on the insertion line. */
@@ -215,55 +479,65 @@ export function computeFlipDelta(
   };
 }
 
-/**
- * Soft initial lift that ramps into tight pointer tracking: time constant
- * starts ~42ms (no 86%-in-one-frame snap) and decays toward ~9ms over 300ms.
- */
-export function computeEntranceTau(elapsedMs: number): number {
-  return 9 + 33 * Math.exp(-Math.max(0, elapsedMs) / 110);
+export interface IntervalSummary {
+  count: number;
+  minMs: number;
+  p50Ms: number;
+  p90Ms: number;
+  p95Ms: number;
+  maxMs: number;
+  meanMs: number;
+  over30MsCount: number;
+  over30MsRatio: number;
+  buckets: Record<string, number>;
 }
 
-/**
- * Timing for dissolving the card's rounded-rect background / shadow / outline
- * into the target row's natural surface: starts at HALF of the flight time
- * (plus any layer delay) and finishes right as the flight settles.
- */
-export function computeSurfaceFadeTiming(
-  flightMs: number,
-  flightDelayMs = 0,
-): { delayMs: number; durationMs: number } {
-  const half = flightMs * SURFACE_FADE_START_RATIO;
+function percentile(sorted: readonly number[], p: number): number {
+  if (!sorted.length) return 0;
+  const idx = Math.min(
+    sorted.length - 1,
+    Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+  );
+  return round2(sorted[idx]);
+}
+
+/** Aggregate event / rAF interval distribution (ms). */
+export function summarizeIntervals(values: readonly number[]): IntervalSummary {
+  const arr = values.filter((v) => Number.isFinite(v) && v >= 0);
+  const sorted = [...arr].sort((a, b) => a - b);
+  const buckets = {
+    "0-8ms": 0,
+    "8-16.7ms": 0,
+    "16.7-30ms": 0,
+    "30-50ms": 0,
+    "50-100ms": 0,
+    ">100ms": 0,
+  };
+  for (const v of arr) {
+    if (v <= 8) buckets["0-8ms"]++;
+    else if (v <= 16.7) buckets["8-16.7ms"]++;
+    else if (v <= 30) buckets["16.7-30ms"]++;
+    else if (v <= 50) buckets["30-50ms"]++;
+    else if (v <= 100) buckets["50-100ms"]++;
+    else buckets[">100ms"]++;
+  }
+  const sum = arr.reduce((a, b) => a + b, 0);
+  const over30 = arr.filter((v) => v > 30).length;
   return {
-    delayMs: round2(flightDelayMs + half),
-    durationMs: round2(flightMs - half),
+    count: arr.length,
+    minMs: sorted.length ? round2(sorted[0]) : 0,
+    p50Ms: percentile(sorted, 50),
+    p90Ms: percentile(sorted, 90),
+    p95Ms: percentile(sorted, 95),
+    maxMs: sorted.length ? round2(sorted[sorted.length - 1]) : 0,
+    meanMs: arr.length ? round2(sum / arr.length) : 0,
+    over30MsCount: over30,
+    over30MsRatio: arr.length ? round3(over30 / arr.length) : 0,
+    buckets,
   };
 }
 
-function resolveFlightEasing(win: Window | null): string {
-  try {
-    if (
-      win &&
-      "CSS" in win &&
-      (win as any).CSS?.supports?.(
-        "transition-timing-function",
-        "linear(0, 0.5, 1.05, 1)",
-      )
-    ) {
-      return FLOAT_SPRING_EASING;
-    }
-  } catch {
-    // Fall through to cubic-bezier fallback.
-  }
-  return FLOAT_SPRING_FALLBACK_EASING;
-}
-
 type FinishOutcome = "land" | "cancel";
-
-interface CardSurfaceStyle {
-  backgroundColor: string;
-  boxShadow: string;
-  borderRadius: string;
-}
 
 interface FloatCardLayer {
   el: HTMLElement;
@@ -287,12 +561,64 @@ interface FloatCardLayer {
   categoryWrapper: HTMLElement | null;
   wasCategoryCollapsed: boolean;
   savedWrapperCssText: string;
+  /** Immutable cancel landing target measured after static slot pinning. */
+  staticTargetRect: { left: number; top: number } | null;
+  /** Live target row tracked during flight for periodic rect correction. */
+  targetRow: HTMLElement | null;
+  /** Full-strength card surface paint captured before any alpha fade. */
+  surface: CardSurfacePaint | null;
+  /** Last applied surface alpha factor in [0, 1] (card opacity stays 1). */
+  surfaceAlpha: number;
+  /** When source bg already equals card bg: never fade bg alpha, shadow only. */
+  keepBackgroundSolid: boolean;
+  /** Expanded category drag: tabs skirt that travels with the header and folds up. */
+  categorySkirt?: CategoryDragItemsSkirt | null;
+}
+
+/**
+ * For an EXPANDED category drag start: the real `.vertical-tabs-items` element
+ * (carrying the original tab rows with all their listeners and CSS) travels in
+ * a floating panel right underneath the floating header, sharing the
+ * category's solid background color. It starts at the exact original screen
+ * rect and folds up (accordion height -> 0, no text fade) over 300ms while the
+ * header's chevron rotates to point right — leaving a single collapsed header
+ * card for the rest of the drag.
+ */
+interface CategoryDragItemsSkirt {
+  panel: HTMLElement;
+  items: HTMLElement;
+  savedItemsCssText: string;
+  sourceWrapper: HTMLElement;
+  bgColor: string;
+  startHeight: number;
+  headerHeight: number;
+  startTimeMs: number;
+  durationMs: number;
 }
 
 interface TargetEntry {
   rect: { left: number; top: number };
   row: HTMLElement | null;
-  surface?: CardSurfaceStyle;
+}
+
+interface MoveSample {
+  t: number;
+  x: number;
+  y: number;
+}
+
+interface DragDebugData {
+  dragSamples: MoveSample[];
+  dragoverSamples: MoveSample[];
+  rafIntervals: number[];
+  lastRafMs: number;
+  gapDetails: Array<{
+    kind: string;
+    gapMs: number;
+    dx: number;
+    dy: number;
+    distPx: number;
+  }>;
 }
 
 interface FloatDragState {
@@ -303,18 +629,27 @@ interface FloatDragState {
   grabY: number;
   pointerX: number;
   pointerY: number;
+  /** Progressive pull-aside / lift offsets (start at 0, converge in rAF). */
+  offX: number;
+  offY: number;
   sourceRect: FloatRect;
   dropTargetRect: FloatRect | null;
+  /** insertBeforeCategoryId captured at category drop capture (undefined = none). */
+  categoryInsertBefore: string | null | undefined;
   /** Active insertion line captured at drop release (before DOM re-render). */
   releaseLineSnapshot: LineExitSnapshot | null;
   finishing: boolean;
   flightLaunched: boolean;
   finishedAll: boolean;
   timers: number[];
-  loopTimer: number | null;
+  /** Shared requestAnimationFrame handle (follow loop, then flight loop). */
+  rafId: number | null;
   lastTickMs: number;
   startedAtMs: number;
   targets: TargetEntry[];
+  debug: DragDebugData | null;
+  /** Restores inline styles of siblings compensated on cancel return. */
+  returnLayoutRestores: Array<() => void>;
   onMove: (e: Event) => void;
   onBubbleDragOver: (e: Event) => void;
   onCaptureDrop: (e: Event) => void;
@@ -488,17 +823,26 @@ function computeCategoryCardBackground(
   doc: Document,
   wrapper: HTMLElement | null,
 ): string {
+  const win = doc.defaultView;
   if (wrapper) {
     const dark = isDarkMode(doc);
     const colorAttr = dark
       ? wrapper.dataset.vtColorDark
       : wrapper.dataset.vtColorLight;
     if (colorAttr) return colorAttr;
-    const cs = doc.defaultView?.getComputedStyle(wrapper);
+    const cs = win?.getComputedStyle(wrapper);
     const bg = cs?.backgroundColor || "";
     if (bg && bg !== "transparent" && !bg.endsWith(", 0)")) return bg;
   }
-  return isDarkMode(doc) ? "#2f2f2f" : "#F2F2F2";
+  // Uncolored category: its visual background IS the sidebar surface behind the
+  // transparent header/wrapper — use that exact computed color (not a generic
+  // item card color) so the floating card never changes color away from home.
+  const sidebar = doc.getElementById(SIDEBAR_ID_LITERAL);
+  if (sidebar && win?.getComputedStyle) {
+    const sbg = win.getComputedStyle(sidebar)?.backgroundColor || "";
+    if (sbg && sbg !== "transparent" && !sbg.endsWith(", 0)")) return sbg;
+  }
+  return isDarkMode(doc) ? "#2f2f2f" : "#f5f5f5";
 }
 
 /**
@@ -524,6 +868,8 @@ function prepareOriginalRowCard(
   categoryWrapper: HTMLElement | null;
   wasCategoryCollapsed: boolean;
   savedWrapperCssText: string;
+  /** Source row's own computed background-color BEFORE float-card styling. */
+  sourceBgColor: string;
 } {
   const win = doc.defaultView;
   const savedCssText = sourceRow.style.cssText;
@@ -565,9 +911,11 @@ function prepareOriginalRowCard(
     "color",
   ];
   const captured = new Map<string, string>();
+  let sourceBgColor = "";
   if (win?.getComputedStyle) {
     const cs = win.getComputedStyle(sourceRow);
     if (cs) {
+      sourceBgColor = cs.getPropertyValue("background-color") || cs.backgroundColor || "";
       for (const p of boxProps) {
         const v = cs.getPropertyValue(p);
         if (v) captured.set(p, v);
@@ -591,6 +939,17 @@ function prepareOriginalRowCard(
     kind === "category"
       ? computeCategoryCardBackground(doc, categoryWrapper)
       : "";
+  // Capture BEFORE removing classes. Highlighted tabs use the default card
+  // background (null override); plain tabs use #F2F2F2/#303030; category
+  // headers use their own background color (also stored in the CSS variable so
+  // removing inline background-color at surface-alpha >= 1 keeps it).
+  const cardBgOverride =
+    kind === "item"
+      ? computeItemCardBackgroundOverride(
+          sourceRow.classList.contains("active"),
+          isDarkMode(doc),
+        )
+      : categoryBg || null;
 
   sourceRow.classList.remove(
     "dragging",
@@ -619,6 +978,9 @@ function prepareOriginalRowCard(
   for (const [prop, value] of captured) {
     sourceRow.style.setProperty(prop, value);
   }
+  if (cardBgOverride) {
+    sourceRow.style.setProperty(FLOAT_CARD_BG_VAR, cardBgOverride);
+  }
   if (kind === "category") {
     sourceRow.style.backgroundColor = categoryBg;
     sourceRow.style.backgroundImage = "none";
@@ -644,7 +1006,197 @@ function prepareOriginalRowCard(
     categoryWrapper,
     wasCategoryCollapsed,
     savedWrapperCssText,
+    sourceBgColor,
   };
+}
+
+/** Read full-strength card surface colors AFTER float-card CSS is applied. */
+function captureCardSurface(
+  win: Window | null,
+  el: HTMLElement,
+): CardSurfacePaint {
+  const cs = win?.getComputedStyle ? win.getComputedStyle(el) : null;
+  return {
+    backgroundColor: cs?.backgroundColor || "rgb(255, 255, 255)",
+    boxShadow: cs?.boxShadow || "none",
+    outlineColor: cs?.outlineColor || "rgba(0, 0, 0, 0.08)",
+  };
+}
+
+/**
+ * Apply surface alpha ONLY to background-color / box-shadow color / outline-color.
+ * Card `opacity` and all inner text/icon elements stay strictly at opacity 1.
+ * At alpha >= 1 inline overrides are removed so natural CSS paint is restored.
+ */
+function applyCardSurfaceAlpha(c: FloatCardLayer, alpha: number): void {
+  const k = clamp(round3(alpha), 0, 1);
+  c.surfaceAlpha = k;
+  const el = c.el;
+  el.style.opacity = "1";
+  if (!c.surface || k >= 1) {
+    el.style.removeProperty("background-color");
+    el.style.removeProperty("box-shadow");
+    el.style.removeProperty("outline-color");
+    return;
+  }
+  const p = computeSurfacePaintAtAlpha(c.surface, k, c.keepBackgroundSolid);
+  el.style.backgroundColor = p.backgroundColor;
+  el.style.boxShadow = p.boxShadow;
+  el.style.outlineColor = p.outlineColor;
+}
+
+/**
+ * Create the collapsible items skirt for an expanded category drag start.
+ * Moves the REAL `.vertical-tabs-items` (with its live tab rows) out of the
+ * source wrapper into a viewport-fixed panel appended inside the sidebar root
+ * (so every `#SIDEBAR_ID ...` row CSS rule keeps matching). `panel` is placed
+ * immediately at `(card.posX, card.posY + headerHeight)` so frame 1 matches the
+ * original expanded category pixel-for-pixel, then folds upward to 0.
+ */
+function createCategoryDragItemsSkirt(
+  doc: Document,
+  card: FloatCardLayer,
+  nowMs: number,
+): void {
+  if (card.wasCategoryCollapsed || !card.categoryWrapper) return;
+  const wrapper = card.categoryWrapper;
+  const items = wrapper.querySelector(
+    ":scope > .vertical-tabs-items",
+  ) as HTMLElement | null;
+  if (!items) return;
+  const win = doc.defaultView;
+  const startHeight = items.getBoundingClientRect().height;
+  if (startHeight < 2) return;
+
+  const cs = win?.getComputedStyle?.(items);
+  const ptRaw = cs?.getPropertyValue("padding-top") || "2px";
+  const pbRaw = cs?.getPropertyValue("padding-bottom") || "2px";
+  // Record the exact outer flow height the source wrapper is about to lose
+  // (header + items + margins) so startCategoryDragSource can keep rows below
+  // at their pre-drag screen positions and glide them up over the same curve.
+  const wcs = win?.getComputedStyle?.(wrapper);
+  const mtPx = parseFloat(wcs?.getPropertyValue("margin-top") || "0") || 0;
+  const mbPx = parseFloat(wcs?.getPropertyValue("margin-bottom") || "0") || 0;
+  noteExpandedCategoryDragFlow(
+    card.sourceRect.height + startHeight + mtPx + mbPx,
+  );
+  const savedItemsCssText = items.style.cssText;
+  const bgColor =
+    card.surface?.backgroundColor ||
+    computeCategoryCardBackground(doc, wrapper);
+
+  const panel = createXhtmlEl(doc, "div");
+  panel.className = "vt-drag-category-items-skirt";
+  panel.style.cssText = [
+    "position: fixed",
+    "left: 0px",
+    "top: 0px",
+    `width: ${round2(card.sourceRect.width)}px`,
+    `height: ${round2(startHeight)}px`,
+    "margin: 0px",
+    "padding: 0px",
+    "box-sizing: border-box",
+    "overflow: hidden",
+    "pointer-events: none",
+    "transform-origin: 0 0",
+    `z-index: ${BASE_Z_INDEX - 1}`,
+    `background-color: ${bgColor}`,
+    "border-bottom-left-radius: 4px",
+    "border-bottom-right-radius: 4px",
+    "transition: none",
+    "opacity: 1",
+    "outline: none",
+  ].join("; ");
+
+  // Move real items into the skirt BEFORE startCategoryDragSource collapses
+  // the source wrapper (which then finds no items and opens the 1-header gap).
+  panel.appendChild(items);
+  items.style.height = "auto";
+  items.style.setProperty("padding-top", ptRaw);
+  items.style.setProperty("padding-bottom", pbRaw);
+  items.style.opacity = "1";
+  items.style.transition = "none";
+  items.style.margin = "0px";
+  items.style.boxSizing = "border-box";
+
+  // Mount inside the sidebar element for `#SIDEBAR_ID` descendant selectors.
+  // `#SIDEBAR_ID` has no transform/filter, so `position: fixed` positions in
+  // viewport coordinates and is not clipped by its overflow:hidden.
+  const host = doc.getElementById(SIDEBAR_ID_LITERAL) || doc.documentElement;
+  host.appendChild(panel);
+
+  card.categorySkirt = {
+    panel,
+    items,
+    savedItemsCssText,
+    sourceWrapper: wrapper,
+    bgColor,
+    startHeight,
+    headerHeight: card.sourceRect.height,
+    startTimeMs: nowMs,
+    durationMs: CATEGORY_SKIRT_COLLAPSE_MS,
+  };
+  stepCategorySkirt(card, nowMs, card.surfaceAlpha);
+
+  // Rotate chevron from down (90deg) to right (0deg) as the items fold up.
+  // Inline transition overrides .vt-drag-float-category's `transition: none`.
+  const chevron = card.el.querySelector<HTMLElement>(".vertical-tabs-chevron");
+  if (chevron) {
+    chevron.style.transition = "none";
+    chevron.style.transform = "rotate(90deg)";
+    void chevron.offsetHeight;
+    chevron.style.transition = "transform 0.25s ease-out";
+    chevron.style.transform = "rotate(0deg)";
+  }
+}
+
+/** Per-frame skirt position + height sync with its floating header card. */
+function stepCategorySkirt(
+  card: FloatCardLayer,
+  nowMs: number,
+  surfaceAlpha: number,
+): void {
+  const skirt = card.categorySkirt;
+  if (!skirt) return;
+  if (!skirt.panel.isConnected) {
+    finishCategorySkirt(card);
+    return;
+  }
+  const t = clamp((nowMs - skirt.startTimeMs) / skirt.durationMs, 0, 1);
+  if (t >= 1) {
+    finishCategorySkirt(card);
+    return;
+  }
+  const k = easeOutCubic(t);
+  const h = Math.max(0, skirt.startHeight * (1 - k));
+  const x = card.posX;
+  const y = card.posY + skirt.headerHeight * card.posScale;
+  skirt.panel.style.transform = `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(card.posScale)})`;
+  skirt.panel.style.height = `${round2(h)}px`;
+  skirt.panel.style.backgroundColor = card.surface?.backgroundColor || skirt.bgColor;
+  if (card.surface) {
+    skirt.panel.style.boxShadow = scaleBoxShadowAlpha(
+      card.surface.boxShadow,
+      surfaceAlpha,
+    );
+  }
+}
+
+/**
+ * Return the real `.vertical-tabs-items` element back into its source wrapper
+ * with its original inline styles restored and remove the floating skirt.
+ * Idempotent: safe to call at dragstart fold completion, release (if the user
+ * drops/cancels within the 300ms fold window), and teardown.
+ */
+function finishCategorySkirt(card: FloatCardLayer): void {
+  const skirt = card.categorySkirt;
+  if (!skirt) return;
+  card.categorySkirt = null;
+  skirt.items.style.cssText = skirt.savedItemsCssText;
+  if (skirt.sourceWrapper.isConnected) {
+    skirt.sourceWrapper.appendChild(skirt.items);
+  }
+  skirt.panel.remove();
 }
 
 /**
@@ -733,16 +1285,108 @@ function suppressNativeDragImage(
   }
 }
 
+function createDragDebugData(): DragDebugData {
+  return {
+    dragSamples: [],
+    dragoverSamples: [],
+    rafIntervals: [],
+    lastRafMs: 0,
+    gapDetails: [],
+  };
+}
+
+function recordMoveDebug(
+  dbg: DragDebugData,
+  type: string,
+  x: number,
+  y: number,
+  nowMs: number,
+): void {
+  const arr = type === "drag" ? dbg.dragSamples : dbg.dragoverSamples;
+  const prev = arr[arr.length - 1];
+  arr.push({ t: nowMs, x, y });
+  if (prev) {
+    const gapMs = nowMs - prev.t;
+    const dx = x - prev.x;
+    const dy = y - prev.y;
+    if (gapMs > 30 && dbg.gapDetails.length < 40) {
+      dbg.gapDetails.push({
+        kind: type,
+        gapMs: round2(gapMs),
+        dx: round2(dx),
+        dy: round2(dy),
+        distPx: round2(Math.hypot(dx, dy)),
+      });
+    }
+  }
+}
+
+function summarizeMoveSamples(samples: readonly MoveSample[]) {
+  const gaps: number[] = [];
+  const steps: number[] = [];
+  let zeroStepCount = 0;
+  for (let i = 1; i < samples.length; i++) {
+    const dt = samples[i].t - samples[i - 1].t;
+    const dx = samples[i].x - samples[i - 1].x;
+    const dy = samples[i].y - samples[i - 1].y;
+    const dist = Math.hypot(dx, dy);
+    gaps.push(dt);
+    steps.push(dist);
+    if (dist < 0.5) zeroStepCount++;
+  }
+  const sortedSteps = [...steps].sort((a, b) => a - b);
+  const sumSteps = steps.reduce((a, b) => a + b, 0);
+  return {
+    eventCount: samples.length,
+    intervals: summarizeIntervals(gaps),
+    coordinateDelta: {
+      stepCount: steps.length,
+      zeroStepCount,
+      zeroStepRatio: steps.length ? round3(zeroStepCount / steps.length) : 0,
+      meanStepPx: steps.length ? round2(sumSteps / steps.length) : 0,
+      p50StepPx: percentile(sortedSteps, 50),
+      p95StepPx: percentile(sortedSteps, 95),
+      maxStepPx: sortedSteps.length
+        ? round2(sortedSteps[sortedSteps.length - 1])
+        : 0,
+      stepsOver30px: steps.filter((d) => d > 30).length,
+      stepsOver60px: steps.filter((d) => d > 60).length,
+    },
+  };
+}
+
+export function buildDragDebugReport(
+  dbg: DragDebugData,
+  kind: string,
+): Record<string, unknown> {
+  return {
+    kind,
+    note: "Real native DnD if triggered by trusted mouse input; synthetic DragEvent otherwise. drag/dragover intervals are event-to-event ms.",
+    drag: summarizeMoveSamples(dbg.dragSamples),
+    dragover: summarizeMoveSamples(dbg.dragoverSamples),
+    rafFrameIntervals: summarizeIntervals(dbg.rafIntervals),
+    over30msGapSamples: dbg.gapDetails,
+  };
+}
+
 function clearStateTimers(doc: Document, state: FloatDragState): void {
   const win = doc.defaultView;
   for (const t of state.timers) {
     win?.clearTimeout(t);
   }
   state.timers = [];
-  if (state.loopTimer !== null) {
-    win?.clearTimeout(state.loopTimer);
-    state.loopTimer = null;
+  if (state.rafId !== null) {
+    win?.cancelAnimationFrame(state.rafId);
+    state.rafId = null;
   }
+  for (const restore of state.returnLayoutRestores) {
+    try {
+      restore();
+    } catch {
+      // Ignore teardown restore errors.
+    }
+  }
+  state.returnLayoutRestores = [];
 }
 
 function detachListeners(doc: Document, state: FloatDragState): void {
@@ -792,17 +1436,18 @@ export function startFloatDrag(
   const grabX = clamp(clientX - rect.left, 0, rect.width);
   const grabY = clamp(clientY - rect.top, 0, rect.height);
 
+  const nowMs = win?.performance?.now() ?? Date.now();
   const cards: FloatCardLayer[] = [];
   if (!reducedMotion) {
-    // Layer 0 is ALWAYS the original row/header node itself.
+    // Layer 0 is ALWAYS the original row/header node itself. Frame 0 starts at
+    // exact sourceRect geometry with TEXT opacity 1 while ONLY the white rounded
+    // surface + shadow ease-out fade in (position locked; text never fades).
     const topInfo = prepareOriginalRowCard(doc, sourceRow, kind, sourceRect);
     const topEl = topInfo.el;
-    topEl.style.transition = `opacity ${FLOAT_ENTRANCE_FADE_MS}ms ease-out`;
-    topEl.style.opacity = "0";
-    topEl.style.transform = `translate3d(${round2(rect.left)}px, ${round2(rect.top)}px, 0) scale(1)`;
-    void topEl.offsetWidth;
+    topEl.style.transition = "none";
     topEl.style.opacity = "1";
-    cards.push({
+    topEl.style.transform = `translate3d(${round2(rect.left)}px, ${round2(rect.top)}px, 0) scale(1)`;
+    const topCard: FloatCardLayer = {
       el: topEl,
       layer: 0,
       tabId: cardTabId,
@@ -821,7 +1466,30 @@ export function startFloatDrag(
       categoryWrapper: topInfo.categoryWrapper,
       wasCategoryCollapsed: topInfo.wasCategoryCollapsed,
       savedWrapperCssText: topInfo.savedWrapperCssText,
-    });
+      staticTargetRect: null,
+      targetRow: null,
+      surface: null,
+      surfaceAlpha: 1,
+      keepBackgroundSolid: false,
+    };
+    topCard.surface = captureCardSurface(win, topEl);
+    // Category headers are colored on the WRAPPER while the header itself is
+    // transparent (or shows a translucent hover tint on mousedown), so the
+    // category card background must stay solid from frame 0 (only shadow and
+    // outline ease out) — never fade from transparent sidebar color into its
+    // own color. Items keep their exact-color check.
+    topCard.keepBackgroundSolid =
+      kind === "category"
+        ? true
+        : shouldKeepCardBackgroundSolid(
+            topInfo.sourceBgColor,
+            topCard.surface.backgroundColor,
+          );
+    applyCardSurfaceAlpha(topCard, 0);
+    cards.push(topCard);
+    if (kind === "category") {
+      createCategoryDragItemsSkirt(doc, topCard, nowMs);
+    }
 
     // Keep rows below motionless at the source's own slot on frame 1: reserve
     // the exact original one-row placeholder immediately (without waiting for
@@ -854,15 +1522,25 @@ export function startFloatDrag(
       const r = src.getBoundingClientRect();
       if (r.width < 4 || r.height < 4) continue;
       const layerRect = toFloatRect(r);
+      const layerSourceBg = win?.getComputedStyle
+        ? win.getComputedStyle(src)?.backgroundColor || ""
+        : "";
       const card = buildDecorativeClone(doc, src, layerRect, layer);
-      const stagger = layer * 24;
-      card.style.transition = `opacity ${FLOAT_ENTRANCE_FADE_MS}ms ease-out ${stagger}ms`;
-      card.style.opacity = "0";
+      const layerBgOverride =
+        kind === "item"
+          ? computeItemCardBackgroundOverride(
+              src.classList.contains("active"),
+              isDarkMode(doc),
+            )
+          : null;
+      if (layerBgOverride) {
+        card.style.setProperty(FLOAT_CARD_BG_VAR, layerBgOverride);
+      }
+      card.style.transition = "none";
+      card.style.opacity = "1";
       card.style.transform = `translate3d(${round2(r.left)}px, ${round2(r.top)}px, 0) scale(1)`;
       (doc.documentElement || doc.body)?.appendChild(card);
-      void card.offsetWidth;
-      card.style.opacity = "1";
-      cards.push({
+      const layerCard: FloatCardLayer = {
         el: card,
         layer,
         tabId: src.dataset.tabId || "",
@@ -881,13 +1559,24 @@ export function startFloatDrag(
         categoryWrapper: null,
         wasCategoryCollapsed: false,
         savedWrapperCssText: "",
-      });
+        staticTargetRect: null,
+        targetRow: null,
+        surface: null,
+        surfaceAlpha: 1,
+        keepBackgroundSolid: false,
+      };
+      layerCard.surface = captureCardSurface(win, card);
+      layerCard.keepBackgroundSolid = shouldKeepCardBackgroundSolid(
+        layerSourceBg,
+        layerCard.surface.backgroundColor,
+      );
+      applyCardSurfaceAlpha(layerCard, 0);
+      cards.push(layerCard);
     }
   }
 
   doc.documentElement?.classList.add(FLOAT_CURSOR_CLASS);
 
-  const nowMs = Date.now();
   const state: FloatDragState = {
     kind,
     cards,
@@ -897,16 +1586,24 @@ export function startFloatDrag(
     grabY,
     pointerX: clientX,
     pointerY: clientY,
+    offX: 0,
+    offY: 0,
     dropTargetRect: null,
+    categoryInsertBefore: undefined,
     releaseLineSnapshot: null,
     finishing: false,
     flightLaunched: false,
     finishedAll: false,
     timers: [],
-    loopTimer: null,
+    rafId: null,
     lastTickMs: nowMs,
     startedAtMs: nowMs,
     targets: [],
+    debug:
+      win && (win as any).__VT_DRAG_DEBUG__ === true
+        ? createDragDebugData()
+        : null,
+    returnLayoutRestores: [],
     onMove: (ev: Event) => {
       const e = ev as DragEvent;
       if (state.finishing) return;
@@ -924,6 +1621,15 @@ export function startFloatDrag(
       }
       state.pointerX = e.clientX;
       state.pointerY = e.clientY;
+      if (state.debug && win) {
+        recordMoveDebug(
+          state.debug,
+          e.type === "drag" ? "drag" : "dragover",
+          e.clientX,
+          e.clientY,
+          win.performance?.now() ?? Date.now(),
+        );
+      }
     },
     onBubbleDragOver: (ev: Event) => {
       if (state.finishing) return;
@@ -942,17 +1648,29 @@ export function startFloatDrag(
       // drop handlers clear indicator classes and the list re-renders).
       captureFloatReleaseLineSnapshot(doc);
       if (kind === "category") {
-        const ind = doc.querySelector<HTMLElement>(
-          ".vertical-tabs-category-gap-indicator",
-        );
-        if (ind && ind.isConnected) {
-          const r = ind.getBoundingClientRect();
-          state.dropTargetRect = computeFloatLandingRect(
-            r.top + r.height / 2,
-            sourceRect.left,
-            sourceRect.width,
-            sourceRect.height,
+        const gapInsert = getCategoryGapInsertBefore(doc);
+        state.categoryInsertBefore = gapInsert;
+        const landing = getCategoryGapLandingRect(doc, sourceRect.left);
+        if (landing) {
+          state.dropTargetRect = {
+            left: landing.left,
+            top: landing.top,
+            width: sourceRect.width,
+            height: sourceRect.height,
+          };
+        } else {
+          const ind = doc.querySelector<HTMLElement>(
+            ".vertical-tabs-category-gap-indicator",
           );
+          if (ind && ind.isConnected) {
+            const r = ind.getBoundingClientRect();
+            state.dropTargetRect = computeFloatLandingRect(
+              r.top + r.height / 2,
+              sourceRect.left,
+              sourceRect.width,
+              sourceRect.height,
+            );
+          }
         }
         return;
       }
@@ -978,32 +1696,50 @@ export function startFloatDrag(
   doc.addEventListener("drop", state.onCaptureDrop, true);
 
   if (cards.length && win) {
-    const tick = () => {
+    const tick = (ts?: number) => {
       if (state.finishing || (doc as any)[STATE_KEY] !== state) return;
-      const now = Date.now();
-      const dt = clamp(now - state.lastTickMs, 1, 64);
+      const now = ts ?? win.performance?.now() ?? Date.now();
       state.lastTickMs = now;
+      const elapsed = Math.max(0, now - state.startedAtMs);
+      if (state.debug) {
+        if (state.debug.lastRafMs > 0) {
+          state.debug.rafIntervals.push(now - state.debug.lastRafMs);
+        }
+        state.debug.lastRafMs = now;
+      }
 
+      // Pointer position is NEVER low-pass filtered (1:1 hand tracking).
+      // Offsets stay (0,0) while the surface+shadow ease-out fade runs so the
+      // card never shifts position when its shadow appears; afterwards they
+      // ease-out to the final (12, -8) pull/lift target.
+      const { offX, offY } = computeEntranceOffsets(elapsed);
+      state.offX = offX;
+      state.offY = offY;
+      const surfaceAlpha = computeEntranceSurfaceOpacity(elapsed);
       const basePose = computeFloatCardPose(
         state.pointerX,
         state.pointerY,
         state.grabX,
         state.grabY,
+        FLOAT_CARD_SCALE,
+        state.offX,
+        state.offY,
       );
-      const elapsedMs = now - state.startedAtMs;
       for (const c of state.cards) {
         if (!c.el.isConnected) continue;
         const target = computeStackedCardPose(basePose, c.layer);
-        const tau = computeEntranceTau(elapsedMs) + c.layer * 9;
-        const alpha = computeLerpAlpha(dt, tau);
-        c.posX += (target.x - c.posX) * alpha;
-        c.posY += (target.y - c.posY) * alpha;
-        c.posScale += (target.scale - c.posScale) * alpha;
-        c.el.style.transform = `translate3d(${round2(c.posX)}px, ${round2(c.posY)}px, 0) scale(${round3(c.posScale)})`;
+        c.posX = target.x;
+        c.posY = target.y;
+        c.posScale = target.scale;
+        c.el.style.transform = target.transform;
+        applyCardSurfaceAlpha(c, surfaceAlpha);
+        if (c.categorySkirt) {
+          stepCategorySkirt(c, now, surfaceAlpha);
+        }
       }
-      state.loopTimer = win.setTimeout(tick, FOLLOW_TICK_MS) ?? null;
+      state.rafId = win.requestAnimationFrame(tick);
     };
-    state.loopTimer = win.setTimeout(tick, 8) ?? null;
+    state.rafId = win.requestAnimationFrame(tick);
   }
 }
 
@@ -1090,6 +1826,7 @@ function normalizeSourceCategoryWrapper(
     "vt-height-animating",
     "vt-drop-preview-shift",
     "vt-category-preview",
+    "vt-drag-return-slot",
     "drag-over",
   );
   wrapper.style.cssText = c.savedWrapperCssText;
@@ -1100,7 +1837,11 @@ function normalizeSourceCategoryWrapper(
   ) as HTMLElement | null;
   if (items) {
     items.style.height = "";
+    items.style.removeProperty("padding");
+    items.style.removeProperty("padding-top");
+    items.style.removeProperty("padding-bottom");
     items.style.removeProperty("opacity");
+    items.style.removeProperty("transition");
   }
 }
 
@@ -1120,7 +1861,10 @@ function cleanFreshCategoryWrapperForLanding(wrapper: HTMLElement): void {
 
 function restoreCategoryHeaderChildren(el: HTMLElement): void {
   const chev = el.querySelector<HTMLElement>(".vertical-tabs-chevron");
-  if (chev) chev.style.removeProperty("transform");
+  if (chev) {
+    chev.style.removeProperty("transform");
+    chev.style.removeProperty("transition");
+  }
   const svg = el.querySelector<HTMLElement>(".vertical-tabs-chevron svg");
   if (svg) {
     svg.style.removeProperty("width");
@@ -1147,23 +1891,6 @@ function insertHeaderAtWrapperStart(
   } else {
     wrapper.insertBefore(el, wrapper.firstChild);
   }
-}
-
-function measureCardSurface(
-  win: Window | null,
-  row: HTMLElement | null,
-): CardSurfaceStyle | undefined {
-  if (!win?.getComputedStyle || !row) return undefined;
-  const cs = win.getComputedStyle(row);
-  if (!cs) return undefined;
-  return {
-    backgroundColor: cs.backgroundColor || "rgba(0, 0, 0, 0)",
-    boxShadow:
-      cs.boxShadow && cs.boxShadow !== "none"
-        ? cs.boxShadow
-        : "0 0 0 rgba(0, 0, 0, 0)",
-    borderRadius: cs.borderRadius || "6px",
-  };
 }
 
 function restoreElNaturalInlineStyle(
@@ -1206,6 +1933,7 @@ function placeOriginalRowBack(
   c: FloatCardLayer,
   targetRow: HTMLElement | null,
   kind: FloatKind,
+  smoothExpandCategory = false,
 ): void {
   const el = c.el;
   if (!el.isConnected) {
@@ -1242,6 +1970,21 @@ function placeOriginalRowBack(
         cleanFreshCategoryWrapperForLanding(wrapper);
       }
       insertHeaderAtWrapperStart(wrapper, el, targetRow);
+      // Previously expanded category dropped into a one-header-tall gap: keep
+      // the header stationary and smoothly unfold its items area below it
+      // instead of popping siblings down in a single frame at handoff. Runs
+      // synchronously before paint, so the 0px start state is never flashed.
+      if (smoothExpandCategory && !c.wasCategoryCollapsed) {
+        const items = wrapper.querySelector(
+          ":scope > .vertical-tabs-items",
+        ) as HTMLElement | null;
+        if (items) {
+          cancelCategoryCollapseAnimation(wrapper, { reset: true });
+          wrapper.classList.add("collapsed");
+          items.style.height = "0px";
+          toggleCategoryCollapseAnimated(doc, wrapper);
+        }
+      }
       placed = true;
     }
   } else if (targetRow && targetRow.isConnected && targetRow.parentNode) {
@@ -1275,7 +2018,7 @@ function placeOriginalRowBack(
   const naturalRect = el.getBoundingClientRect();
   const { dx, dy } = computeFlipDelta(visualRect, naturalRect);
   const win = doc.defaultView;
-  if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
+  if (Math.max(Math.abs(dx), Math.abs(dy)) > HANDOFF_FLIP_TOLERANCE_PX) {
     el.style.transition = "none";
     el.style.transformOrigin = "0 0";
     el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
@@ -1294,48 +2037,82 @@ function placeOriginalRowBack(
 }
 
 /**
- * On cancel / invalid drop, turn the collapsed source proxy into an invisible
- * spacer that smoothly grows its height back to the original row's height,
- * reserving the exact landing space before the returning card arrives.
- * Natural margins are applied up front so the proxy's border-box top equals
- * the restored row's final border-box top (zero end-of-flight pop).
+ * On cancel / invalid drop, pin the source proxy IMMEDIATELY to its final
+ * static height and natural margins (no 280ms height chase, so the landing
+ * target never moves), and FLIP-precompensate following siblings so their
+ * on-screen positions do not jump by a single pixel on this frame. After a
+ * single reflow the compensation is released through a plain transform
+ * transition so surrounding rows glide to natural geometry while the proxy
+ * itself stays completely stationary.
  */
-function startExpandProxyForReturn(
+function pinStaticReturnSlot(
   doc: Document,
   c: FloatCardLayer,
-  flightMs: number,
+  state: FloatDragState,
 ): void {
   const proxy = c.proxy;
-  if (!proxy || !proxy.isConnected) return;
+  if (!proxy || !proxy.isConnected || !proxy.parentNode) return;
   const win = doc.defaultView;
+  const parentEl = proxy.parentElement;
+  if (!parentEl) return;
 
   let mTop = 4;
   let mBottom = 4;
   let mLeft: string | null = null;
   let mRight: string | null = null;
-  const parentEl = proxy.parentElement;
-  if (parentEl) {
-    const sib = Array.from(parentEl.children).find(
-      (el) =>
-        el !== proxy &&
-        (el as HTMLElement).classList?.contains("vertical-tabs-item") &&
-        !(el as HTMLElement).classList.contains("vt-drag-source-collapsed") &&
-        !(el as HTMLElement).hasAttribute(SOURCE_PROXY_ATTR),
-    ) as HTMLElement | undefined;
-    const cs = sib && win ? win.getComputedStyle(sib) : null;
-    if (cs) {
-      const t = parseFloat(cs.marginTop);
-      const b = parseFloat(cs.marginBottom);
-      if (Number.isFinite(t)) mTop = t;
-      if (Number.isFinite(b)) mBottom = b;
-      mLeft = cs.marginLeft || null;
-      mRight = cs.marginRight || null;
-    }
+  const sampleSib = Array.from(parentEl.children).find(
+    (el) =>
+      el !== proxy &&
+      (el as HTMLElement).classList?.contains("vertical-tabs-item") &&
+      !(el as HTMLElement).classList.contains("vt-drag-source-collapsed") &&
+      !(el as HTMLElement).hasAttribute(SOURCE_PROXY_ATTR),
+  ) as HTMLElement | undefined;
+  const cs = sampleSib && win ? win.getComputedStyle(sampleSib) : null;
+  if (cs) {
+    const t = parseFloat(cs.marginTop);
+    const b = parseFloat(cs.marginBottom);
+    if (Number.isFinite(t)) mTop = t;
+    if (Number.isFinite(b)) mBottom = b;
+    mLeft = cs.marginLeft || null;
+    mRight = cs.marginRight || null;
   }
 
-  const startH = proxy.getBoundingClientRect().height;
-  const targetH = computeReturnSlotTargetHeight(c.sourceRect.height);
+  // Collect following rows and their exact current visual tops (including any
+  // mid-transition transform from the pre-dragover preview clearing).
+  const following: Array<{
+    el: HTMLElement;
+    beforeTop: number;
+    savedTransition: string;
+    savedTransitionPriority: string;
+    savedTransform: string;
+    savedTransformPriority: string;
+  }> = [];
+  let seenProxy = false;
+  for (const child of Array.from(parentEl.children)) {
+    const el = child as HTMLElement;
+    if (el === proxy) {
+      seenProxy = true;
+      continue;
+    }
+    if (
+      !seenProxy ||
+      !el.classList?.contains("vertical-tabs-item") ||
+      el.hasAttribute(SOURCE_PROXY_ATTR) ||
+      el.classList.contains("vt-drag-source-collapsed")
+    ) {
+      continue;
+    }
+    following.push({
+      el,
+      beforeTop: el.getBoundingClientRect().top,
+      savedTransition: el.style.getPropertyValue("transition"),
+      savedTransitionPriority: el.style.getPropertyPriority("transition"),
+      savedTransform: el.style.getPropertyValue("transform"),
+      savedTransformPriority: el.style.getPropertyPriority("transform"),
+    });
+  }
 
+  const targetH = computeReturnSlotTargetHeight(c.sourceRect.height);
   proxy.classList.remove("vt-drag-source-collapsed", "vt-drop-preview-shift");
   proxy.classList.add(RETURN_SLOT_CLASS);
   proxy.style.removeProperty("--vt-drop-shift-y");
@@ -1350,11 +2127,379 @@ function startExpandProxyForReturn(
     proxy.style.setProperty("margin-left", mLeft, "important");
   if (mRight !== null)
     proxy.style.setProperty("margin-right", mRight, "important");
-  proxy.style.transition = "none";
-  proxy.style.height = `${startH}px`;
-  void proxy.offsetHeight;
-  proxy.style.transition = `height ${flightMs}ms cubic-bezier(0.22, 1, 0.36, 1)`;
-  proxy.style.height = `${targetH}px`;
+  proxy.style.setProperty("opacity", "0", "important");
+  proxy.style.setProperty("transition", "none", "important");
+  proxy.style.setProperty("transform", "none", "important");
+  proxy.style.setProperty("height", `${targetH}px`, "important");
+
+  const compensated: typeof following = [];
+  for (const f of following) {
+    f.el.style.setProperty("transition", "none", "important");
+    f.el.style.setProperty("transform", "none", "important");
+    const layoutTop = f.el.getBoundingClientRect().top;
+    const offsetY = f.beforeTop - layoutTop;
+    if (Math.abs(offsetY) > 0.05) {
+      f.el.style.setProperty(
+        "transform",
+        `translate3d(0px, ${round2(offsetY)}px, 0)`,
+        "important",
+      );
+      compensated.push(f);
+    }
+  }
+
+  // Commit all precompensation offsets at once before any paint happens.
+  void (parentEl as HTMLElement).offsetHeight;
+
+  const restoreAll = () => {
+    for (const f of following) {
+      if (!f.el.isConnected) continue;
+      if (f.savedTransition) {
+        f.el.style.setProperty(
+          "transition",
+          f.savedTransition,
+          f.savedTransitionPriority,
+        );
+      } else {
+        f.el.style.removeProperty("transition");
+      }
+      if (f.savedTransform) {
+        f.el.style.setProperty(
+          "transform",
+          f.savedTransform,
+          f.savedTransformPriority,
+        );
+      } else {
+        f.el.style.removeProperty("transform");
+      }
+    }
+  };
+  state.returnLayoutRestores.push(restoreAll);
+
+  for (const f of compensated) {
+    f.el.style.setProperty(
+      "transition",
+      "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+      "important",
+    );
+    f.el.style.setProperty(
+      "transform",
+      "translate3d(0px, 0px, 0)",
+      "important",
+    );
+  }
+
+  // Clean up the temporary inline transition once the short glide is done.
+  const cleanupTimer = win?.setTimeout(() => {
+    restoreAll();
+    const idx = state.returnLayoutRestores.indexOf(restoreAll);
+    if (idx >= 0) state.returnLayoutRestores.splice(idx, 1);
+  }, 260);
+  if (cleanupTimer !== undefined) state.timers.push(cleanupTimer);
+
+  // Proxy border-box top/margins are now final; this point is immutable.
+  const pr = proxy.getBoundingClientRect();
+  c.staticTargetRect = { left: pr.left, top: pr.top };
+}
+
+/**
+ * On a valid category drop: convert the drag-time transform gap into a REAL
+ * stationary placeholder box in the NEW DOM position synchronously, BEFORE the
+ * 280ms return flight even starts.
+ *
+ * Why: the persisted drop re-render is async (saveData -> data-changed -> rAF
+ * -> loadData). Waiting for it used to let siblings lose the gap early and let
+ * the header fall back into its OLD wrapper. Moving the source wrapper DOM node
+ * to the gap's exact `insertBefore` slot and pinning it to one header height
+ * (with margins restored and `opacity: 0`) occupies that exact space in flow:
+ * every other child's natural position now equals its shifted visual position
+ * to the pixel, so removing the gap transforms causes zero movement. The gap
+ * placeholder therefore stays open underneath the flying header until handoff.
+ */
+/**
+ * Shared placeholder pinning used by BOTH category land and category cancel
+ * (counterpart of item's `pinStaticReturnSlot`).
+ *
+ * Crucial details:
+ * 1. The header child is NOT inside the wrapper while it is flying, so we must
+ *    NEVER measure the wrapper's "natural height" directly from DOM (for a
+ *    collapsed category that measures 0px!). Instead we pin an exact
+ *    one-header-tall box (`c.sourceRect.height`) with the wrapper's natural
+ *    margins and `.collapsed` items height 0 — a real blank flow slot that
+ *    holds its space until the header arrives and slots into it.
+ * 2. All sibling transforms are frozen (`transition: none !important`) BEFORE
+ *    removing `vt-drop-preview-shift`. Otherwise removing the shift class at
+ *    the same time as restoring flow height makes CSS animate
+ *    `transform: 38px -> 0` from an ALREADY-shifted layout box, jumping rows
+ *    twice on the release frame.
+ * 3. Siblings are FLIP-precompensated to their exact pre-release visual `top`
+ *    on frame 1 (zero jump), then released to glide to natural positions over
+ *    240ms while the placeholder box itself stays completely stationary.
+ */
+function pinCategorySlotBox(
+  doc: Document,
+  c: FloatCardLayer,
+  state: FloatDragState,
+): void {
+  const wrapper = c.categoryWrapper;
+  if (!wrapper || !wrapper.isConnected) return;
+  const container = wrapper.parentElement as HTMLElement | null;
+  if (!container) return;
+  const win = doc.defaultView;
+
+  type SiblingSnap = {
+    el: HTMLElement;
+    beforeTop: number;
+    savedTransition: string;
+    savedTransitionPriority: string;
+    savedTransform: string;
+    savedTransformPriority: string;
+  };
+  const siblings: SiblingSnap[] = [];
+  for (const child of Array.from(container.children)) {
+    const el = child as HTMLElement;
+    if (
+      el === wrapper ||
+      !el.classList ||
+      el.classList.contains("vertical-tabs-category-gap-indicator")
+    ) {
+      continue;
+    }
+    siblings.push({
+      el,
+      beforeTop: el.getBoundingClientRect().top,
+      savedTransition: el.style.getPropertyValue("transition"),
+      savedTransitionPriority: el.style.getPropertyPriority("transition"),
+      savedTransform: el.style.getPropertyValue("transform"),
+      savedTransformPriority: el.style.getPropertyPriority("transform"),
+    });
+  }
+
+  // Freeze sibling transitions first so removing shift classes cannot start
+  // a CSS transform animation on top of the layout change.
+  for (const s of siblings) {
+    s.el.style.setProperty("transition", "none", "important");
+  }
+  clearCategoryGapPreview(doc, false);
+  for (const child of Array.from(container.children)) {
+    const el = child as HTMLElement;
+    if (!el.classList) continue;
+    el.classList.remove("vt-drop-preview-shift");
+    el.style.removeProperty("--vt-drop-shift-y");
+  }
+
+  // Restore wrapper's natural inline styles/margins, then pin an exact
+  // header-sized invisible placeholder box (collapsed items at 0 height).
+  cancelCategoryCollapseAnimation(wrapper, { reset: true });
+  wrapper.classList.remove(
+    "vt-catdrag-source",
+    "vt-height-animating",
+    "vt-drop-preview-shift",
+    "vt-category-preview",
+    "vt-drag-return-slot",
+    "drag-over",
+  );
+  wrapper.style.cssText = c.savedWrapperCssText;
+  const cs = win?.getComputedStyle?.(wrapper);
+  const mtRaw = cs?.getPropertyValue("margin-top") || "";
+  const mbRaw = cs?.getPropertyValue("margin-bottom") || "";
+  const mt = parseFloat(mtRaw);
+  const mb = parseFloat(mbRaw);
+  wrapper.classList.add("collapsed", "vt-drag-return-slot");
+  wrapper.style.setProperty("box-sizing", "border-box", "important");
+  wrapper.style.setProperty("height", `${round2(c.sourceRect.height)}px`, "important");
+  wrapper.style.setProperty("min-height", "0px", "important");
+  wrapper.style.setProperty("max-height", `${round2(c.sourceRect.height)}px`, "important");
+  wrapper.style.setProperty(
+    "margin-top",
+    `${Number.isFinite(mt) ? mt : 0}px`,
+    "important",
+  );
+  wrapper.style.setProperty(
+    "margin-bottom",
+    `${Number.isFinite(mb) ? mb : 2}px`,
+    "important",
+  );
+  wrapper.style.setProperty("flex-shrink", "0", "important");
+  wrapper.style.setProperty("overflow", "hidden", "important");
+  wrapper.style.setProperty("opacity", "0", "important");
+  wrapper.style.setProperty("transition", "none", "important");
+  wrapper.style.setProperty("transform", "none", "important");
+  wrapper.style.setProperty("pointer-events", "none", "important");
+  const items = wrapper.querySelector(
+    ":scope > .vertical-tabs-items",
+  ) as HTMLElement | null;
+  if (items) {
+    items.style.setProperty("height", "0px", "important");
+    items.style.setProperty("padding", "0px", "important");
+    items.style.setProperty("opacity", "0", "important");
+    items.style.setProperty("transition", "none", "important");
+  }
+
+  // Measure post-pin natural layout positions with all sibling transforms 0.
+  for (const s of siblings) {
+    s.el.style.setProperty("transform", "none", "important");
+  }
+  void container.offsetHeight;
+
+  const compensated: typeof siblings = [];
+  for (const s of siblings) {
+    const layoutTop = s.el.getBoundingClientRect().top;
+    const offsetY = s.beforeTop - layoutTop;
+    if (Math.abs(offsetY) > 0.05) {
+      s.el.style.setProperty(
+        "transform",
+        `translate3d(0px, ${round2(offsetY)}px, 0)`,
+        "important",
+      );
+      compensated.push(s);
+    }
+  }
+
+  // Commit all precompensation offsets at once before any paint happens.
+  void container.offsetHeight;
+
+  const restoreAll = () => {
+    for (const s of siblings) {
+      if (!s.el.isConnected) continue;
+      if (s.savedTransition) {
+        s.el.style.setProperty(
+          "transition",
+          s.savedTransition,
+          s.savedTransitionPriority,
+        );
+      } else {
+        s.el.style.removeProperty("transition");
+      }
+      if (s.savedTransform) {
+        s.el.style.setProperty(
+          "transform",
+          s.savedTransform,
+          s.savedTransformPriority,
+        );
+      } else {
+        s.el.style.removeProperty("transform");
+      }
+    }
+  };
+  state.returnLayoutRestores.push(restoreAll);
+
+  for (const s of compensated) {
+    s.el.style.setProperty(
+      "transition",
+      "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+      "important",
+    );
+    s.el.style.setProperty(
+      "transform",
+      "translate3d(0px, 0px, 0)",
+      "important",
+    );
+  }
+
+  const cleanupTimer = win?.setTimeout(() => {
+    restoreAll();
+    const idx = state.returnLayoutRestores.indexOf(restoreAll);
+    if (idx >= 0) state.returnLayoutRestores.splice(idx, 1);
+  }, 260);
+  if (cleanupTimer !== undefined) state.timers.push(cleanupTimer);
+
+  // Stationary header landing slot: wrapper border-box top-left == header's
+  // future border-box top-left (wrapper has 0 padding/border).
+  const pr = wrapper.getBoundingClientRect();
+  c.staticTargetRect = { left: pr.left, top: pr.top };
+  state.dropTargetRect = {
+    left: pr.left,
+    top: pr.top,
+    width: c.sourceRect.width,
+    height: c.sourceRect.height,
+  };
+}
+
+/**
+ * On a valid category drop: convert the drag-time transform gap into a REAL
+ * stationary placeholder box in the NEW DOM position synchronously, BEFORE the
+ * 280ms return flight even starts. Renders are held for the flight duration
+ * (see finishFloatDrag) so nothing rebuilds this placeholder underneath the
+ * flying header.
+ */
+function prepareCategoryLandingSlot(
+  doc: Document,
+  c: FloatCardLayer,
+  state: FloatDragState,
+): void {
+  const wrapper = c.categoryWrapper;
+  if (!wrapper || !wrapper.isConnected) return;
+  const container = wrapper.parentElement as HTMLElement | null;
+  if (!container) return;
+
+  const insertBeforeId =
+    state.categoryInsertBefore !== undefined
+      ? state.categoryInsertBefore
+      : getCategoryGapInsertBefore(doc);
+
+  // 1. Synchronously move the source wrapper DOM node into its post-reorder
+  //    position (matching reorderCategories in dataStore).
+  if (insertBeforeId !== undefined) {
+    if (insertBeforeId) {
+      const ref = container.querySelector(
+        `:scope > .vertical-tabs-category[data-category-id="${CSS.escape(insertBeforeId)}"]`,
+      ) as HTMLElement | null;
+      if (ref && ref !== wrapper) container.insertBefore(wrapper, ref);
+    } else {
+      const children = Array.from(container.children) as HTMLElement[];
+      const anchor =
+        children.find(
+          (el) =>
+            el !== wrapper &&
+            (el.classList.contains("vertical-tabs-separator") ||
+              el.classList.contains("vertical-tabs-drop-zone")),
+        ) ||
+        children.find(
+          (el) =>
+            el !== wrapper &&
+            el.classList.contains("vertical-tabs-category-gap-indicator"),
+        ) ||
+        null;
+      container.insertBefore(wrapper, anchor);
+    }
+  }
+
+  // 2. Pin the wrapper at that slot as an exact one-header-tall blank
+  //    placeholder, keeping every sibling at its pre-release screen position
+  //    and gliding to natural geometry over 240ms. staticTargetRect also
+  //    pins the flight target so no render/move can retarget it mid-flight.
+  pinCategorySlotBox(doc, c, state);
+}
+
+/**
+ * Category cancel / invalid-drop counterpart of item's `pinStaticReturnSlot`:
+ * pin a stationary one-header blank placeholder at the ORIGINAL DOM slot on
+ * the release frame (`staticTargetRect` locks the return flight target), and
+ * FLIP-precompensate surrounding rows so they glide smoothly to natural
+ * geometry while the header flies back into the placeholder.
+ */
+function pinCategoryReturnSlot(
+  doc: Document,
+  c: FloatCardLayer,
+  state: FloatDragState,
+): void {
+  pinCategorySlotBox(doc, c, state);
+}
+
+/**
+ * Record the exact `insertBeforeCategoryId` dispatched by a category drop so
+ * `prepareCategoryLandingSlot` moves the placeholder wrapper to the exact same
+ * slot as `reorderCategories` in dataStore (even when `fallbackInsertBefore`
+ * was used because no gap state was active).
+ */
+export function setCategoryFloatDropInsertBefore(
+  doc: Document,
+  insertBeforeId: string | null,
+): void {
+  const state = getState(doc);
+  if (!state || state.finishing || state.kind !== "category") return;
+  state.categoryInsertBefore = insertBeforeId;
 }
 
 /** Capture the visible insertion line before release cleanup removes it. */
@@ -1389,44 +2534,69 @@ export function finishFloatDrag(
         : snapshotItemIndicatorLine(doc));
     playLineCollapseExit(doc, snap);
   }
+  // The category gap indicator is a real DOM child (not a pseudo-element):
+  // remove it now that the contracting exit clone carries its exit visual, so
+  // it never lingers at full opacity underneath the flight.
+  if (state.kind === "category") {
+    doc
+      .querySelectorAll(".vertical-tabs-category-gap-indicator")
+      .forEach((el) => el.remove());
+  }
   state.finishing = true;
+  // If the user releases within the items-fold window, return the real items
+  // to the source wrapper right away so slot pinning / cancel / handoff see
+  // the complete wrapper contents and release stays exactly as before.
+  if (state.kind === "category") {
+    for (const c of state.cards) finishCategorySkirt(c);
+  }
+  // Hold sidebar DOM rebuilds across the whole category return/landing flight:
+  // `endCategoryDragSourceStateOnly` in dragend clears getCategoryDragSource()
+  // (which otherwise unlocks isDragRenderLocked), so without this hold a parked
+  // render or async saveData's data-changed rebuilds innerHTML mid-flight and
+  // destroys the stationary placeholder before the header arrives.
+  if (state.kind === "category") {
+    setCategoryHandoffRenderHold(doc, true);
+  }
 
   detachListeners(doc, state);
-  if (state.loopTimer !== null) {
-    doc.defaultView?.clearTimeout(state.loopTimer);
-    state.loopTimer = null;
+  const win = doc.defaultView;
+  if (win && state.rafId !== null) {
+    win.cancelAnimationFrame(state.rafId);
+    state.rafId = null;
   }
   state.canvas?.remove();
   doc.documentElement?.classList.remove(FLOAT_CURSOR_CLASS);
 
-  const win = doc.defaultView;
-  const springEasing = resolveFlightEasing(win);
-  const flightMs = FLOAT_FLIGHT_MS;
-
-  // On CANCEL restore source category wrapper to natural geometry right away
-  // so the return target is natural. On LAND keep it collapsed until the fresh
-  // reorder render replaces the DOM (no pop-open underneath the drop gap).
+  // Category LAND: synchronously place the source wrapper at its new DOM
+  // position as a stationary 1-header placeholder so the target gap survives
+  // until the header arrives (independent of async save/load render timing).
+  // Category CANCEL: pin an IMMUTABLE return placeholder at the ORIGINAL slot
+  // with sibling FLIP precompensation (same feel as item invalid-drop cancel).
+  if (state.kind === "category" && outcome === "land") {
+    for (const c of state.cards) {
+      if (c.isOriginalNode) prepareCategoryLandingSlot(doc, c, state);
+    }
+  }
   if (state.kind === "category" && outcome === "cancel") {
     for (const c of state.cards) {
-      if (c.isOriginalNode && c.categoryWrapper?.isConnected) {
-        normalizeSourceCategoryWrapper(c.categoryWrapper, c);
-      }
+      if (c.isOriginalNode) pinCategoryReturnSlot(doc, c, state);
     }
   }
-  // Invalid-drop return: open an exact-height placeholder at the original
-  // slot DURING the flight so the row flies into a space already opening up.
+  // Cancel return: pin an IMMUTABLE final-height slot + precompensate sibling
+  // rows (zero visual jump, zero moving target, no 90ms correction timer).
   if (state.kind === "item" && outcome === "cancel") {
     for (const c of state.cards) {
-      if (c.isOriginalNode) startExpandProxyForReturn(doc, c, flightMs);
+      if (c.isOriginalNode) pinStaticReturnSlot(doc, c, state);
     }
   }
 
-  // Keep STATE_KEY set (so isFloatDragActive stays true and suppresses cascade
-  // animations on every render until the handoff is fully complete).
+  // Keep STATE_KEY set until handoff is 100% complete so isFloatDragActive(doc)
+  // suppresses legacy release animations for every render during flight.
   const cleanupAll = () => {
     if (state.finishedAll) return;
     state.finishedAll = true;
     doc.removeEventListener("vertical-tabs:rendered", onRenderedDuringFlight);
+    clearStateTimers(doc, state);
     unhideMarkedRows(doc);
     for (const c of state.cards) {
       c.proxy?.remove();
@@ -1447,6 +2617,23 @@ export function finishFloatDrag(
     }
     if ((doc as any)[STATE_KEY] === state) {
       delete (doc as any)[STATE_KEY];
+    }
+    if (state.kind === "category") {
+      // Release the render hold BEFORE onComplete so its flushDeferredRender
+      // (and any late data-changed) can rebuild cleanly from persisted data.
+      setCategoryHandoffRenderHold(doc, false);
+    }
+    if (state.debug && win) {
+      const report = buildDragDebugReport(state.debug, state.kind);
+      (win as any).__vtDragDebugReport = report;
+      try {
+        win.console?.info(
+          "[vt-drag-debug] drag/dragover interval & delta report",
+          report,
+        );
+      } catch {
+        // Ignore console errors.
+      }
     }
     if (onComplete) {
       try {
@@ -1504,28 +2691,15 @@ export function finishFloatDrag(
     return;
   }
 
-  for (const c of liveCards) {
-    c.el.style.pointerEvents = "none";
-    if (c.el.style.opacity !== "1") {
-      c.el.style.transition = "opacity 80ms ease-out";
-      c.el.style.opacity = "1";
-    }
-  }
-
   const hiddenRows = new Set<HTMLElement>();
 
   const computeTargetFor = (c: FloatCardLayer): TargetEntry => {
-    // Cancel flight tracks the expanding source proxy while it is alive.
-    if (outcome === "cancel" && c.proxy && c.proxy.isConnected) {
-      const pr = c.proxy.getBoundingClientRect();
+    // Pinned placeholder slot (category land/cancel or item cancel): fixed
+    // static target, never moves during the flight.
+    if (c.staticTargetRect) {
       return {
-        rect: { left: pr.left, top: pr.top },
+        rect: { ...c.staticTargetRect },
         row: null,
-        surface: {
-          backgroundColor: "rgba(0, 0, 0, 0)",
-          boxShadow: "0 0 0 rgba(0, 0, 0, 0)",
-          borderRadius: "6px",
-        },
       };
     }
     const realRow = findRealRowForTab(doc, state.kind, c.tabId);
@@ -1535,32 +2709,33 @@ export function finishFloatDrag(
       return {
         rect: { left: r.left, top: r.top },
         row: realRow,
-        surface: measureCardSurface(win, realRow),
+      };
+    }
+    // Before any mid-flight render rebuilds DOM, the stationary landing
+    // placeholder wrapper itself (in its new DOM position) is the exact live
+    // target box — it occupies the future header's position in flow.
+    if (
+      state.kind === "category" &&
+      outcome === "land" &&
+      c.categoryWrapper?.isConnected
+    ) {
+      const wr = c.categoryWrapper.getBoundingClientRect();
+      return {
+        rect: { left: wr.left, top: wr.top },
+        row: null,
       };
     }
     if (outcome === "land" && state.dropTargetRect) {
       const base = state.dropTargetRect;
       return { rect: { left: base.left, top: base.top }, row: null };
     }
-    // Cancel for category: header's natural slot is at the wrapper's top-left.
     if (state.kind === "category" && c.categoryWrapper?.isConnected) {
-      normalizeSourceCategoryWrapper(c.categoryWrapper, c);
+      if (outcome === "cancel") {
+        normalizeSourceCategoryWrapper(c.categoryWrapper, c);
+      }
       const wr = c.categoryWrapper.getBoundingClientRect();
       return {
         rect: { left: wr.left, top: wr.top },
-        row: null,
-        surface: {
-          backgroundColor: "rgba(0, 0, 0, 0)",
-          boxShadow: "0 0 0 rgba(0, 0, 0, 0)",
-          borderRadius: "6px",
-        },
-      };
-    }
-    // Cancel fallback: fly back to the original source slot (proxy position).
-    if (c.proxy && c.proxy.isConnected) {
-      const pr = c.proxy.getBoundingClientRect();
-      return {
-        rect: { left: c.sourceRect.left, top: pr.top || c.sourceRect.top },
         row: null,
       };
     }
@@ -1570,37 +2745,54 @@ export function finishFloatDrag(
     };
   };
 
-  const refreshTargets = () => {
+  const initialTargetRectFor = (
+    c: FloatCardLayer,
+  ): { left: number; top: number } => {
+    if (c.staticTargetRect) {
+      return { ...c.staticTargetRect };
+    }
+    if (outcome === "land" && state.dropTargetRect) {
+      return { left: state.dropTargetRect.left, top: state.dropTargetRect.top };
+    }
+    return computeTargetFor(c).rect;
+  };
+
+  /**
+   * Update spring targets + hide target rows ONLY. Never writes card
+   * style.transform or CSS transition — velocity continuity is untouched.
+   */
+  const refreshTargets = (updateRects = true) => {
     if (state.finishedAll) return;
-    // Clean stale hidden-row references; re-hide freshly rendered target rows.
     for (const row of hiddenRows) {
       if (!row.isConnected) hiddenRows.delete(row);
     }
-    const nextTargets = liveCards.map((c) => {
+    for (const c of liveCards) {
       const prev = state.targets[c.layer];
       const t = computeTargetFor(c);
-      // For land, prefer a freshly found real row's current position.
-      if (prev && !t.row && prev.row && prev.row.isConnected) return prev;
-      return t;
-    });
-    state.targets = nextTargets;
-
-    // Hide real target rows during flight so nothing overlaps the card.
-    for (const t of nextTargets) {
-      if (t.row && t.row.isConnected) {
-        t.row.style.visibility = "hidden";
-        t.row.setAttribute(HIDDEN_ROW_ATTR, "1");
-        hiddenRows.add(t.row);
+      const nextRow = t.row || (prev?.row?.isConnected ? prev.row : null);
+      const rect =
+        c.staticTargetRect
+          ? { ...c.staticTargetRect }
+          : updateRects
+            ? nextRow && !t.row
+              ? (() => {
+                  const rr = nextRow.getBoundingClientRect();
+                  return { left: rr.left, top: rr.top };
+                })()
+              : t.rect
+            : prev?.rect
+              ? { ...prev.rect }
+              : initialTargetRectFor(c);
+      state.targets[c.layer] = {
+        rect,
+        row: nextRow,
+      };
+      c.targetRow = nextRow;
+      if (nextRow && nextRow.isConnected) {
+        nextRow.style.visibility = "hidden";
+        nextRow.setAttribute(HIDDEN_ROW_ATTR, "1");
+        hiddenRows.add(nextRow);
       }
-    }
-
-    // If flight already started, retarget the transform ONLY (never overwrite
-    // the running delayed background/shadow/outline/opacity transitions).
-    for (let i = 0; i < liveCards.length; i++) {
-      const c = liveCards[i];
-      if (!c.flightStarted || c.completed || !c.el.isConnected) continue;
-      const target = nextTargets[i].rect;
-      c.el.style.transform = `translate3d(${round2(target.left)}px, ${round2(target.top)}px, 0) scale(1)`;
     }
   };
 
@@ -1613,27 +2805,32 @@ export function finishFloatDrag(
     }
 
     if (c.isOriginalNode) {
-      // Atomic handoff of the SAME node: text never switches or crossfades.
+      // Category slots are pinned directly on the wrapper itself (no separate
+      // proxy row): hand the header straight back into that pinned wrapper.
       const preferProxy = outcome === "cancel" && c.proxy?.isConnected;
-      const latestTarget = preferProxy
-        ? null
-        : findRealRowForTab(doc, state.kind, c.tabId);
+      const latestTarget =
+        preferProxy || c.staticTargetRect
+          ? null
+          : findRealRowForTab(doc, state.kind, c.tabId);
       const finalRow =
         latestTarget ||
         (!preferProxy &&
+        !c.staticTargetRect &&
         state.targets[c.layer]?.row &&
         state.targets[c.layer].row!.isConnected
           ? state.targets[c.layer].row
           : null);
-      placeOriginalRowBack(doc, c, finalRow, state.kind);
-      if (state.cards.every((card) => card.completed)) {
-        cleanupAll();
-      }
+      placeOriginalRowBack(
+        doc,
+        c,
+        finalRow,
+        state.kind,
+        state.kind === "category",
+      );
       return;
     }
 
-    // Decorative stack layer: its opacity already faded to 0 in the second
-    // half of the flight — reveal its real row and remove the clone cleanly.
+    // Decorative stack clone: remove it and reveal its real row.
     const targetRow = findRealRowForTab(doc, state.kind, c.tabId);
     if (targetRow && targetRow.hasAttribute(HIDDEN_ROW_ATTR)) {
       targetRow.style.removeProperty("visibility");
@@ -1641,117 +2838,182 @@ export function finishFloatDrag(
       hiddenRows.delete(targetRow);
     }
     c.el.remove();
-    if (state.cards.every((card) => card.completed)) cleanupAll();
   };
 
+  const finishAllLayers = () => {
+    for (const c of liveCards) finishLayer(c);
+    cleanupAll();
+  };
+
+  // Synchronous immediate launch — no waiting for vertical-tabs:rendered and
+  // no launch timers. Position follows cubic ease-out; near arrival ONLY the
+  // surface (bg/shadow/outline alpha) fades out with ease-out down to 0 on the
+  // exact arrival frame while text/icons remain opacity 1 the whole flight.
+  const flightTracks = new Map<
+    number,
+    {
+      startX: number;
+      startY: number;
+      targetX: number;
+      targetY: number;
+      baseSurfaceAlpha: number;
+    }
+  >();
+
   const launchFlight = () => {
-    if (state.flightLaunched || state.finishedAll) return;
+    if (state.flightLaunched || state.finishedAll || !win) return;
     state.flightLaunched = true;
-    doc.removeEventListener("vertical-tabs:rendered", onRenderedDuringFlight);
     doc.addEventListener("vertical-tabs:rendered", onRenderedDuringFlight);
 
-    refreshTargets();
+    // Seed targets with dropTargetRect / staticTargetRect (preserve first-frame
+    // rect while still finding & hiding real target rows underneath).
+    for (const c of liveCards) {
+      state.targets[c.layer] = {
+        rect: initialTargetRectFor(c),
+        row: null,
+      };
+    }
+    refreshTargets(false);
 
     for (const c of liveCards) {
       if (!c.el.isConnected) continue;
-      const motion = computeLayerMotion(c.layer);
       const card = c.el;
-      const fade = computeSurfaceFadeTiming(flightMs, motion.flightDelayMs);
+      const target = state.targets[c.layer]?.rect || {
+        left: c.posX,
+        top: c.posY,
+      };
       card.style.pointerEvents = "none";
-      void card.offsetWidth;
-
-      // Commit current surface styles BEFORE installing transition + targets.
       card.style.transition = "none";
       card.style.opacity = "1";
-      void card.offsetHeight;
-
-      const transitions = [
-        `transform ${flightMs}ms ${springEasing} ${motion.flightDelayMs}ms`,
-        `background-color ${fade.durationMs}ms ease-out ${fade.delayMs}ms`,
-        `box-shadow ${fade.durationMs}ms ease-out ${fade.delayMs}ms`,
-        `outline-color ${fade.durationMs}ms ease-out ${fade.delayMs}ms`,
-        `border-radius ${fade.durationMs}ms ease-out ${fade.delayMs}ms`,
-      ];
-      if (!c.isOriginalNode) {
-        // Decorative clones fade opacity away across the second half as well.
-        transitions.push(
-          `opacity ${fade.durationMs}ms ease-out ${fade.delayMs}ms`,
-        );
-      }
-      card.style.transition = transitions.join(", ");
-
-      const target = state.targets[c.layer]?.rect || c.sourceRect;
-      const surface = state.targets[c.layer]?.surface || {
-        backgroundColor: "rgba(0, 0, 0, 0)",
-        boxShadow: "0 0 0 rgba(0, 0, 0, 0)",
-        borderRadius: "6px",
-      };
-      card.style.transform = `translate3d(${round2(target.left)}px, ${round2(target.top)}px, 0) scale(1)`;
-      // Rounded-rect card surface + shadow dissolve starting at half time:
-      card.style.backgroundColor = surface.backgroundColor;
-      card.style.boxShadow = surface.boxShadow;
-      card.style.outlineColor = "rgba(0, 0, 0, 0)";
-      card.style.borderRadius = surface.borderRadius;
-      if (!c.isOriginalNode) card.style.opacity = "0";
+      c.posScale = 1;
+      card.style.transform = `translate3d(${round2(c.posX)}px, ${round2(c.posY)}px, 0) scale(1)`;
       c.flightStarted = true;
-
-      // One correction once category-preview containers settle so a returning
-      // card still lands exactly on its proxy's border-box top.
-      if (
-        outcome === "cancel" &&
-        state.kind === "item" &&
-        c.proxy?.isConnected
-      ) {
-        const corrTimer = win?.setTimeout(() => {
-          if (c.completed || !c.el.isConnected || !c.proxy?.isConnected) return;
-          const pr = c.proxy.getBoundingClientRect();
-          state.targets[c.layer] = {
-            ...(state.targets[c.layer] || { row: null }),
-            rect: { left: pr.left, top: pr.top },
-            row: null,
-          };
-          c.el.style.transform = `translate3d(${round2(pr.left)}px, ${round2(pr.top)}px, 0) scale(1)`;
-        }, motion.flightDelayMs + 90);
-        if (corrTimer !== undefined) state.timers.push(corrTimer);
-      }
-
-      const phase2Timer = win?.setTimeout(
-        () => {
-          finishLayer(c);
-        },
-        flightMs + motion.flightDelayMs + FLIGHT_SETTLE_PAD_MS,
-      );
-      if (phase2Timer !== undefined) state.timers.push(phase2Timer);
+      flightTracks.set(c.layer, {
+        startX: c.posX,
+        startY: c.posY,
+        targetX: target.left,
+        targetY: target.top,
+        baseSurfaceAlpha: c.surfaceAlpha,
+      });
     }
 
-    const safetyTimer = win?.setTimeout(cleanupAll, HANDOFF_SAFETY_MS);
+    const flightStartMs = win.performance?.now() ?? Date.now();
+    state.lastTickMs = flightStartMs;
+
+    const flightTick = (ts?: number) => {
+      if (state.finishedAll || (doc as any)[STATE_KEY] !== state) return;
+      const now = ts ?? win.performance?.now() ?? Date.now();
+      state.lastTickMs = now;
+      if (state.debug) {
+        if (state.debug.lastRafMs > 0) {
+          state.debug.rafIntervals.push(now - state.debug.lastRafMs);
+        }
+        state.debug.lastRafMs = now;
+      }
+
+      const elapsed = Math.max(0, now - flightStartMs);
+      const eased = computeFlightProgress(elapsed);
+      const surfaceFadeFactor = computeFlightOpacity(elapsed);
+
+      // Periodic target correction from the live target row's natural rect:
+      // only updates state.targets (rebased below with zero position jump).
+      if (outcome === "land") {
+        let needRefresh = false;
+        for (const c of liveCards) {
+          if (c.completed) continue;
+          if (c.targetRow && c.targetRow.isConnected) {
+            const r = c.targetRow.getBoundingClientRect();
+            state.targets[c.layer].rect = { left: r.left, top: r.top };
+          } else {
+            needRefresh = true;
+          }
+        }
+        if (needRefresh) refreshTargets(true);
+      }
+
+      for (const c of liveCards) {
+        if (c.completed) continue;
+        let track = flightTracks.get(c.layer);
+        if (!track) {
+          track = {
+            startX: c.posX,
+            startY: c.posY,
+            targetX: c.posX,
+            targetY: c.posY,
+            baseSurfaceAlpha: c.surfaceAlpha,
+          };
+          flightTracks.set(c.layer, track);
+        }
+        const target = state.targets[c.layer]?.rect || {
+          left: track.targetX,
+          top: track.targetY,
+        };
+        if (
+          eased < 1 &&
+          (Math.abs(target.left - track.targetX) > 0.05 ||
+            Math.abs(target.top - track.targetY) > 0.05)
+        ) {
+          const curPos = computeFlightPosition(
+            track.startX,
+            track.startY,
+            track.targetX,
+            track.targetY,
+            eased,
+          );
+          const rebased = rebaseFlightOrigin(
+            curPos.x,
+            curPos.y,
+            target.left,
+            target.top,
+            eased,
+          );
+          track.startX = rebased.startX;
+          track.startY = rebased.startY;
+        }
+        track.targetX = target.left;
+        track.targetY = target.top;
+
+        const pos = computeFlightPosition(
+          track.startX,
+          track.startY,
+          track.targetX,
+          track.targetY,
+          eased,
+        );
+        c.posX = pos.x;
+        c.posY = pos.y;
+        if (c.el.isConnected) {
+          c.el.style.transform = `translate3d(${round2(c.posX)}px, ${round2(c.posY)}px, 0) scale(1)`;
+          applyCardSurfaceAlpha(c, track.baseSurfaceAlpha * surfaceFadeFactor);
+        }
+      }
+
+      // At elapsed >= duration the curve is at the exact target and surface
+      // alpha is exactly 0 (text opacity 1); handoff inside THIS rAF turn.
+      if (elapsed >= FLOAT_FLIGHT_EASE_OUT_MS) {
+        finishAllLayers();
+        return;
+      }
+      state.rafId = win.requestAnimationFrame(flightTick);
+    };
+
+    const safetyTimer = win.setTimeout(finishAllLayers, HANDOFF_SAFETY_MS);
     if (safetyTimer !== undefined) state.timers.push(safetyTimer);
+    state.rafId = win.requestAnimationFrame(flightTick);
   };
 
   function onRenderedDuringFlight() {
-    // A fresh render replaced sidebar DOM — re-resolve target rects and keep
-    // fresh target rows hidden so nothing flashes underneath the flying card.
-    refreshTargets();
+    // Fresh render replaced sidebar DOM — re-resolve flight targets & hide new
+    // target rows. Never touches card style.transform or CSS transition.
+    refreshTargets(true);
   }
 
-  // Listen for the first post-drop render so we launch onto settled positions.
-  doc.addEventListener("vertical-tabs:rendered", onRenderedDuringFlight);
-  const fallbackLaunch = win?.setTimeout(
-    launchFlight,
-    FLIGHT_MAX_WAIT_FOR_RENDER_MS,
-  );
-  if (fallbackLaunch !== undefined) state.timers.push(fallbackLaunch);
-
-  // For library drops (or immediate cancel without a pending render), start as
-  // soon as possible once current positions are natural.
-  if (state.kind === "library" || outcome === "cancel") {
-    const earlyTimer = win?.setTimeout(launchFlight, 16);
-    if (earlyTimer !== undefined) state.timers.push(earlyTimer);
-  }
+  launchFlight();
 }
 
 /** Immediate teardown (init / destroy / plugin disable). */
 export function removeFloatDragImmediate(doc: Document): void {
+  setCategoryHandoffRenderHold(doc, false);
   const state = getState(doc);
   clearLineCollapseExits(doc);
   doc.documentElement?.classList.remove(FLOAT_CURSOR_CLASS);
@@ -1762,6 +3024,7 @@ export function removeFloatDragImmediate(doc: Document): void {
     clearStateTimers(doc, state);
     state.canvas?.remove();
     for (const c of state.cards) {
+      finishCategorySkirt(c);
       // Original nodes must be restored to natural styles before removing
       // overlays; if their proxy/parent still exists, put them back safely.
       if (c.isOriginalNode && c.el.isConnected && !isRowInSidebar(c.el)) {

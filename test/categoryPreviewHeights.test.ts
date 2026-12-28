@@ -190,17 +190,18 @@ describe("category drag preview height with mixed row heights", function () {
       fakeRow({ height: WITH_EXTRA, collapsed: true }),
       fakeRow({ height: PLAIN }),
     ];
-    // Real measurement after the middle row collapsed: 114px. Collapsing does
-    // not merge the two margins around the row, so only the row height left.
-    const items = fakeItems(rows, { naturalHeight: 114 });
+    // Real measurement after the middle row (height:0; margin:0) collapsed:
+    // its two 4px margins collapse into ONE 4px gap across the 0px box, so
+    // the container shrinks by row + gap = 55 + 4 → 169 - 59 = 110px.
+    const items = fakeItems(rows, { naturalHeight: 110 });
     const wrapper = fakeCategoryWrapper(items);
     setDraggedRowHeight(doc, WITH_EXTRA);
     setDragSourceCategoryId(doc, "cat-1");
 
     applyCategoryPreview(doc, wrapper);
 
-    // Same container → placeholder is just the row height: 114 + 55 = 169,
-    // i.e. exactly the category's original height (no jump on drop, no blank).
+    // Same container → placeholder is row + collapsed gap (55 + 4 = 59):
+    // 110 + 59 = 169, exactly the original height (no upward drift, no blank).
     assert.equal(items.style.height, "169px");
   });
 

@@ -10,8 +10,9 @@
  * an expanded container already reflects every remaining row's rendered height
  * (rows can be taller with "show extra"), so nothing is derived from a row
  * count. `getContainerPreviewDelta` supplies the one difference that matters:
- * inserting into the drag's OWN container adds no extra inter-row gap (and no
- * delta at all while the source row has not collapsed yet), inserting into
+ * inserting into the drag's OWN container adds the placeholder once the
+ * 0px/0-margin source proxy has actually collapsed (the collapse removed
+ * `rowHeight + gap` from layout), and adds nothing before that; inserting into
  * another container adds the full placeholder slot.
  *
  * Categories are animated by transitioning `.vertical-tabs-items` `height`
@@ -34,7 +35,11 @@ import {
 const PREVIEW_STATE_KEY = "__vtCategoryPreviewState";
 const CATEGORY_PREVIEW_CLASS = "vt-category-preview";
 const DROP_ZONE_PREVIEW_CLASS = "vt-drop-zone-preview";
-const PREVIEW_ANIMATION_MS = 450;
+/** Ease-out duration shared by container height grow and release. */
+export const PREVIEW_RELEASE_MS = 250;
+const PREVIEW_RELEASE_CLEANUP_MS = PREVIEW_RELEASE_MS + 60;
+const PREVIEW_RELEASE_INLINE_TRANSITION =
+  "height 0.25s ease-out, min-height 0.25s ease-out";
 
 interface CategoryPreviewState {
   target: HTMLElement | null;
@@ -188,7 +193,10 @@ function removePreviewClassAndVars(htmlEl: HTMLElement): void {
   htmlEl.style.removeProperty("--vt-category-preview-height");
   // Clear any inline height we set on the category items or drop-zone.
   const target = getPreviewTargetElement(htmlEl);
-  if (target) target.style.height = "";
+  if (target) {
+    target.style.removeProperty("transition");
+    target.style.height = "";
+  }
   // Make sure a stale collapse/expand animation does not clobber the now
   // restored CSS-class-driven height.
   cancelCategoryCollapseAnimation(htmlEl, { reset: true });
@@ -228,6 +236,36 @@ function setCategoryPreviewHeight(
 }
 
 /**
+ * Current previewed height in the units written by `setCategoryPreviewHeight`
+ * (border-box `height` for `.vertical-tabs-items`, `--vt-category-preview-height`
+ * value for the drop-zone's `min-height`). Reads the last applied preview pin
+ * when available so an unpainted intermediate state never leaks in.
+ */
+function computeCurrentPinnedPreviewHeight(
+  container: Element,
+  doc: Document,
+): number {
+  const target = getPreviewTargetElement(container);
+  if (!target) return 0;
+  // Always read the live interpolated box height (forces layout first), NOT
+  // the inline pin target: when releasing a height that is still mid-grow,
+  // the pin target is the FINAL value while the user sees the interpolated
+  // one — starting from the pin would jump before shrinking.
+  const rectHeight = target.getBoundingClientRect().height;
+  if (isDropZoneContainer(container)) {
+    const win = doc.defaultView || (globalThis as any);
+    const cs = win.getComputedStyle(target);
+    return Math.max(
+      0,
+      rectHeight -
+        pxValue(cs, "padding-top") -
+        pxValue(cs, "padding-bottom"),
+    );
+  }
+  return rectHeight;
+}
+
+/**
  * Finish a scheduled release immediately. Safe at any time: the release already
  * moved the height to its natural value, so dropping the inline pin does not
  * change the layout (nothing snaps).
@@ -255,11 +293,34 @@ function schedulePreviewClear(
   // Re-scheduling the same container must not stack cleanup timeouts.
   cancelPendingClear(state, doc, htmlEl);
 
-  // Release to the container's RESTING height, measured fresh: an expanded
-  // container returns to its current content height, a collapsed one folds back
-  // to 0 with the same transition as a normal collapse. The timeout then removes
-  // the inline pin at the same value, so nothing snaps at cleanup.
-  setCategoryPreviewHeight(htmlEl, measureRestingHeight(container, doc));
+  const target = getPreviewTargetElement(container);
+
+  // 0. Capture the CURRENT visual height BEFORE measuring natural height.
+  //    measureRestingHeight() clears inline height and forces layout to read
+  //    natural height; afterwards the browser's committed height is already
+  //    the natural (target) height. Writing that same target height directly
+  //    produced a `target -> target` transition, which never runs and made the
+  //    placeholder collapse snap instantly.
+  const startHeight = computeCurrentPinnedPreviewHeight(container, doc);
+
+  // 1. Measure the fresh resting height (expanded content height, or 0 if
+  //    the category itself is collapsed).
+  const restingHeight = measureRestingHeight(container, doc);
+
+  // 2. Re-pin the true visual start height with transitions disabled + one
+  //    forced reflow so the browser commits it as the transition's FROM value
+  //    (even when a previous release is still mid-flight on rapid A->B->A).
+  if (target) {
+    target.style.setProperty("transition", "none");
+  }
+  setCategoryPreviewHeight(htmlEl, startHeight);
+  if (target) {
+    void target.offsetHeight;
+    // Commit the release transition BEFORE changing height to the target.
+    target.style.setProperty("transition", PREVIEW_RELEASE_INLINE_TRANSITION);
+    void target.offsetHeight;
+  }
+  setCategoryPreviewHeight(htmlEl, restingHeight);
 
   const timeout = win.setTimeout(() => {
     state.pendingClears.delete(htmlEl);
@@ -269,7 +330,7 @@ function schedulePreviewClear(
     if (state.target === htmlEl) {
       state.target = null;
     }
-  }, PREVIEW_ANIMATION_MS);
+  }, PREVIEW_RELEASE_CLEANUP_MS);
 
   state.pendingClears.set(htmlEl, timeout);
 }
@@ -332,6 +393,10 @@ function enterPreview(
 
   const target = getPreviewTargetElement(container);
   if (!target) return;
+
+  // Clear any inline ease-out release transition from an earlier leave so the
+  // normal `.vt-category-preview` entry transition applies cleanly.
+  target.style.removeProperty("transition");
 
   if (immediate) {
     // Origin-slot preview at dragstart: the container has just lost the source
@@ -406,27 +471,29 @@ export function clearCategoryPreview(doc: Document, animate = false): void {
   const state = getState(doc);
   const target = state.target;
 
-  // Pending releases of OTHER containers must not be left half-torn-down: their
-  // cleanup timers are going away with this teardown, so finish them now (their
-  // height is already at the natural value, so no visual snap).
-  for (const htmlEl of Array.from(state.pendingClears.keys())) {
-    if (!animate || htmlEl !== target) {
+  if (!animate) {
+    // Hard teardown (drop/dragend/destroy): finish all pending releases now.
+    for (const htmlEl of Array.from(state.pendingClears.keys())) {
       finishPendingRelease(state, doc, htmlEl);
     }
+    if (target) {
+      state.appliedHeights.delete(target);
+      state.previewHeights.delete(target);
+      removePreviewClassAndVars(target);
+      if (state.target === target) state.target = null;
+    }
+    return;
   }
-  if (!target) return;
 
-  if (animate) {
-    // Release the hovered container with a transition back to the natural
-    // height; the scheduled cleanup removes the inline pin afterwards.
+  // Animated release: entries ALREADY in `pendingClears` each have their own
+  // live cleanup timer and an ease-out transition to resting height in flight.
+  // Do NOT call finishPendingRelease on them here — clearing inline height and
+  // transition mid-flight was exactly why a still-shrinking placeholder
+  // suddenly vanished. Leave them to finish smoothly on their own timers.
+  if (target) {
     schedulePreviewClear(state, target, doc);
-  } else {
-    state.appliedHeights.delete(target);
-    state.previewHeights.delete(target);
-    removePreviewClassAndVars(target);
+    state.target = null;
   }
-
-  state.target = null;
 }
 
 export function destroyCategoryPreviewState(doc: Document): void {

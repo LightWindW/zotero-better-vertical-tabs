@@ -16,10 +16,29 @@ import { getDraggedTabId } from "../drag/itemDragState";
 import { getCategoryDragSource } from "../drag/categoryDragSource";
 
 const DEFERRED_KEY = "__vtDeferredRenderWhileDragging";
+const CATEGORY_HANDOFF_HOLD_KEY = "__vtCategoryHandoffRenderHold";
+
+/**
+ * Hold sidebar DOM rebuilds across a category float-card's return/landing
+ * flight (280ms), mirroring item cancel (which only replays deferred renders
+ * in finishFloatDrag's onComplete). Releasing the hold must be paired with
+ * flushDeferredRender so any render parked during the flight replays once.
+ */
+export function setCategoryHandoffRenderHold(
+  doc: Document,
+  hold: boolean,
+): void {
+  if (hold) (doc as any)[CATEGORY_HANDOFF_HOLD_KEY] = true;
+  else delete (doc as any)[CATEGORY_HANDOFF_HOLD_KEY];
+}
 
 /** True while an item drag or a category-reorder drag is in progress. */
 export function isDragRenderLocked(doc: Document): boolean {
-  return !!getDraggedTabId(doc) || !!getCategoryDragSource(doc);
+  return (
+    !!(doc as any)[CATEGORY_HANDOFF_HOLD_KEY] ||
+    !!getDraggedTabId(doc) ||
+    !!getCategoryDragSource(doc)
+  );
 }
 
 /** Park a render that must wait for the current drag to end. */

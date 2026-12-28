@@ -61,11 +61,32 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
     #${SIDEBAR_ID} .vertical-tabs-category.collapsed,
     #${SIDEBAR_ID} .vertical-tabs-category.vt-category-preview,
     #${SIDEBAR_ID} .vertical-tabs-category.vt-height-animating {
-      transition: outline-color 0.3s ease, background 0.3s ease, transform 0.25s var(--vt-drag-spring);
+      transition: background 0.3s ease, transform 0.25s var(--vt-drag-spring);
     }
 
-    #${SIDEBAR_ID} .vertical-tabs-category.drag-over {
-      outline-color: #999;
+    /* Floating dashed drop-target frame: an absolutely positioned ::after
+       overlay on its own layer. It is out-of-flow (position: absolute) with
+       pointer-events: none, so showing/fading it never changes the category
+       box's height, grid tracks or scroll geometry — it simply draws on top.
+       Opacity is used for both fade-in and the post-drop fade-out so the
+       dashed geometry never shifts. */
+    #${SIDEBAR_ID} .vertical-tabs-category::after,
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      box-sizing: border-box;
+      border: 1px dashed var(--vt-drop-outline-color, #999);
+      border-radius: 4px;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 30;
+      transition: var(--vt-drop-outline-transition, opacity 0.2s ease);
+    }
+
+    #${SIDEBAR_ID} .vertical-tabs-category.drag-over::after,
+    #${SIDEBAR_ID} .vertical-tabs-drop-zone.drag-over::after {
+      opacity: 1;
     }
 
     /* Category reorder gap preview: every container child at and below the
@@ -76,6 +97,17 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
     #${SIDEBAR_ID} .vertical-tabs-categories > .vt-drop-preview-shift {
       transform: translateY(var(--vt-drop-shift-y, 0px));
       transition: transform 0.25s var(--vt-drag-spring) var(--vt-ripple-delay, 0ms);
+      will-change: transform;
+    }
+
+    /* Expanded category drag start: rows below the source glide up in lockstep
+       with the folding items skirt over 480ms ease-out instead of jumping or
+       using the spring curve. --vt-source-fold-extra is inherited from the
+       container; placed after .vt-drop-preview-shift (equal specificity) so it
+       also governs gap-shift updates on below-source rows while active. */
+    #${SIDEBAR_ID} .vertical-tabs-categories > .vt-source-fold-glide {
+      transform: translateY(calc(var(--vt-drop-shift-y, 0px) + var(--vt-source-fold-extra, 0px)));
+      transition: transform 0.48s cubic-bezier(0.33, 1, 0.68, 1);
       will-change: transform;
     }
 
@@ -101,12 +133,19 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
       z-index: 10;
     }
 
-    /* Source wrapper of a category reorder drag: fades/shrinks out after the
-       smooth collapse, and fades back in on cancel. */
+    /* Source wrapper of a category reorder drag: pinned to a zero-height,
+       zero-margin invisible slot in its original DOM position for the whole
+       drag, so transform-based gap previews and fresh-DOM natural positions
+       share identical geometry (no slow height collapse during drag). */
     #${SIDEBAR_ID} .vertical-tabs-category.vt-catdrag-source {
-      overflow: hidden;
-      pointer-events: none;
-      transition: height 0.3s ease, opacity 0.3s ease;
+      height: 0 !important;
+      min-height: 0 !important;
+      margin-top: 0 !important;
+      margin-bottom: 0 !important;
+      overflow: hidden !important;
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transition: none !important;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-chevron {
@@ -187,7 +226,11 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
     #${SIDEBAR_ID} .vertical-tabs-category.vt-height-animating .vertical-tabs-items {
       opacity: 1;
       pointer-events: auto;
-      transition: height 0.3s ease-out, opacity 0s;
+      transition:
+        height 0.3s ease-out,
+        padding-top 0.3s ease-out,
+        padding-bottom 0.3s ease-out,
+        opacity 0s;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-category.vt-category-preview .vertical-tabs-items {
@@ -203,7 +246,7 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
       min-height: var(--vt-item-min-height, 36px);
       margin: 4px;
       padding: 4px 12px 4px 9px;
-      cursor: pointer;
+      cursor: default;
       gap: 8px;
       position: relative;
       border-radius: 5px;
@@ -237,9 +280,8 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
       background: transparent;
     }
 
-    #${SIDEBAR_ID}.vt-sidebar-row-band-hover,
-    #${SIDEBAR_ID}.vt-sidebar-row-band-hover * {
-      cursor: pointer;
+    #${SIDEBAR_ID}.vt-sidebar-row-band-hover {
+      cursor: default;
     }
 
     /* Category headers get the same hover block in light mode (the dark

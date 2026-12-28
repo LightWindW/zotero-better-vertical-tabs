@@ -21,6 +21,10 @@ import {
 } from "./dropZoneIndicator";
 
 const SHIFT_CLASS = "vt-drop-preview-shift";
+/** Applied while a row slides back into the collapsing preview gap. */
+const UNSHIFT_EASE_CLASS = "vt-preview-unshift-ease";
+const UNSHIFT_TIMER_KEY = "__vtPreviewUnshiftTimer";
+const UNSHIFT_EASE_MS = 250;
 const PREVIEW_STATE_KEY = "__vtDropPreviewState";
 const ROW_ANCHOR_KEY = "__vtDropPreviewRowAnchor";
 const GAP_ANCHOR_KEY = "__vtDropPreviewGapAnchor";
@@ -118,7 +122,18 @@ function itemSelectorFor(tabId: string): string {
   return `.vertical-tabs-item[data-tab-id="${CSS.escape(tabId)}"]`;
 }
 
+function cancelUnshiftEase(el: HTMLElement): void {
+  const prevTimer = (el as any)[UNSHIFT_TIMER_KEY];
+  if (prevTimer !== undefined) {
+    const win = el.ownerDocument?.defaultView || (globalThis as any);
+    win?.clearTimeout?.(prevTimer);
+    delete (el as any)[UNSHIFT_TIMER_KEY];
+  }
+  el.classList.remove(UNSHIFT_EASE_CLASS);
+}
+
 function applyShift(el: HTMLElement, height: number, delayMs = 0): void {
+  cancelUnshiftEase(el);
   el.style.setProperty("--vt-drop-shift-y", `${height}px`);
   // Only the animation delay staggers (ripple cadence); the resting offset
   // stays exactly `height` so the reserved blank keeps its exact size.
@@ -127,9 +142,27 @@ function applyShift(el: HTMLElement, height: number, delayMs = 0): void {
 }
 
 function removeShift(el: HTMLElement): void {
+  // Keep a transform transition on the return leg so removing SHIFT_CLASS
+  // never drops `transition` mid-flight; use plain ease-out (no spring
+  // overshoot) in lockstep with the category height release.
+  cancelUnshiftEase(el);
+  if (el.classList.contains(SHIFT_CLASS)) {
+    el.classList.add(UNSHIFT_EASE_CLASS);
+  }
   el.classList.remove(SHIFT_CLASS);
   el.style.removeProperty("--vt-drop-shift-y");
   clearRipple(el);
+  if (el.classList.contains(UNSHIFT_EASE_CLASS)) {
+    const win = el.ownerDocument?.defaultView || (globalThis as any);
+    if (win?.setTimeout) {
+      (el as any)[UNSHIFT_TIMER_KEY] = win.setTimeout(() => {
+        delete (el as any)[UNSHIFT_TIMER_KEY];
+        el.classList.remove(UNSHIFT_EASE_CLASS);
+      }, UNSHIFT_EASE_MS + 30);
+    } else {
+      el.classList.remove(UNSHIFT_EASE_CLASS);
+    }
+  }
 }
 
 export interface ItemDropPreviewTarget {
@@ -251,8 +284,8 @@ export function applyDropPreview(
   return height;
 }
 
-export function clearDropPreview(doc: Document): void {
-  clearCategoryPreview(doc);
+export function clearDropPreview(doc: Document, animate = false): void {
+  clearCategoryPreview(doc, animate);
   clearItemShiftPreview(doc);
 }
 

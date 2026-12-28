@@ -1,16 +1,19 @@
 /**
  * Category reorder gap preview.
  *
- * While a category is dragged between other categories, a blank gap one
- * header-height tall opens at the target position: the wrappers at and below
- * the gap slide down (shared `vt-drop-preview-shift` class, transform
- * transition), and a green bar fades in, vertically centered in the gap.
- * Same target is a no-op; moving between targets transitions smoothly;
- * clearing slides everything back and fades the bar out.
+ * While a category header is dragged, the source wrapper sits in the DOM at a
+ * fixed zero-height / zero-margin footprint (see categoryDragSource.ts). A
+ * blank gap one header-pitch tall opens at the target position: the container
+ * children at and below the gap slide down (`vt-drop-preview-shift`, transform
+ * transition), and a thin insertion bar glides to the vertical center of the
+ * future header box.
  *
- * Positions are computed in LAYOUT coordinates (offsetTop), which are
- * unaffected by the in-flight shift transforms, so the indicator never
- * chases its own animation.
+ * Because the source wrapper's flow footprint stays constant during the drag,
+ * layout offsets (`offsetTop`) never drift mid-animation. Positions are
+ * computed in LAYOUT coordinates (offsetTop / margins), which ignore the
+ * in-flight transform transitions, so the indicator never chases itself and
+ * the fresh-DOM natural positions after a drop match the pre-drop shifted
+ * positions to the pixel.
  */
 
 const STATE_KEY = "__vtCategoryGapPreviewState";
@@ -18,17 +21,27 @@ const STATE_KEY = "__vtCategoryGapPreviewState";
 const SHIFT_CLASS = "vt-drop-preview-shift";
 const SHIFT_VAR = "--vt-drop-shift-y";
 const INDICATOR_CLASS = "vertical-tabs-category-gap-indicator";
-const GAP_HEIGHT_PX = 36;
+/** Category header box height (matches .vertical-tabs-category-header). */
+const HEADER_HEIGHT_PX = 36;
+/** Default wrapper margin-bottom when computed style is unavailable. */
+const DEFAULT_MARGIN_BOTTOM_PX = 2;
 const INDICATOR_FADE_MS = 150;
 
 interface CategoryGapPreviewState {
   shifted: Set<Element>;
-  /** First shifted wrapper; null means the gap sits after the last category. */
+  /** First shifted wrapper/child; null means the gap sits after the last child. */
   gapBefore: Element | null;
   /** Whether a gap is currently shown (gapBefore may be null for "at end"). */
   active: boolean;
   indicator: HTMLElement | null;
   indicatorTimeout: number | undefined;
+  /** Scroll container holding the preview. */
+  container: HTMLElement | null;
+  /**
+   * Layout offset (relative to container padding edge) where the dragged
+   * header's border-box top will sit once placed naturally at this gap.
+   */
+  headerOffsetTop: number;
 }
 
 function getState(doc: Document): CategoryGapPreviewState {
@@ -42,6 +55,8 @@ function getState(doc: Document): CategoryGapPreviewState {
     active: false,
     indicator: null,
     indicatorTimeout: undefined,
+    container: null,
+    headerOffsetTop: 0,
   };
   (doc as any)[STATE_KEY] = state;
   return state;
@@ -65,8 +80,31 @@ function getShiftableChildren(container: Element): HTMLElement[] {
   );
 }
 
-function applyShift(el: HTMLElement): void {
-  el.style.setProperty(SHIFT_VAR, `${GAP_HEIGHT_PX}px`);
+function computedMarginPx(
+  doc: Document,
+  el: Element,
+  prop: "margin-top" | "margin-bottom",
+  fallback: number,
+): number {
+  const cs = doc.defaultView?.getComputedStyle?.(el);
+  const raw = cs?.getPropertyValue(prop);
+  const parsed = raw ? parseFloat(raw) : NaN;
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/** Outer flow height a dragged category adds to the flex column: header + mb. */
+function computeGapPitchPx(doc: Document, sample: HTMLElement): number {
+  const mb = computedMarginPx(
+    doc,
+    sample,
+    "margin-bottom",
+    DEFAULT_MARGIN_BOTTOM_PX,
+  );
+  return HEADER_HEIGHT_PX + mb;
+}
+
+function applyShift(el: HTMLElement, pitchPx: number): void {
+  el.style.setProperty(SHIFT_VAR, `${pitchPx}px`);
   el.classList.add(SHIFT_CLASS);
 }
 
@@ -89,12 +127,19 @@ function cancelIndicatorTimeout(
 /**
  * Show/move the gap to `position` relative to `targetWrapper`
  * ("before" opens the gap above it, "after" below it).
+ *
+ * `options.immediate` commits shifts and the indicator position with all
+ * transitions frozen (one forced reflow, then transitions restored), so the
+ * origin placeholder can be born on dragstart's first painted frame with zero
+ * movement of surrounding siblings.
  */
 export function applyCategoryGapPreview(
   doc: Document,
   targetWrapper: HTMLElement,
   position: "before" | "after",
+  options?: { immediate?: boolean },
 ): void {
+  const immediate = !!options?.immediate;
   const container = targetWrapper.parentElement;
   if (!container) return;
   const state = getState(doc);
@@ -109,8 +154,16 @@ export function applyCategoryGapPreview(
     position === "before"
       ? targetWrapper
       : (shiftables[shiftables.indexOf(targetWrapper) + 1] ?? null);
-  if (state.active && state.gapBefore === firstShifted && state.indicator)
+  if (
+    !immediate &&
+    state.active &&
+    state.gapBefore === firstShifted &&
+    state.indicator
+  ) {
     return;
+  }
+
+  const pitchPx = computeGapPitchPx(doc, targetWrapper);
 
   // Update the shifted set: everything below the gap, so no content stays
   // behind to be overlapped.
@@ -121,42 +174,108 @@ export function applyCategoryGapPreview(
     if (!desired.has(el)) removeShift(el);
   }
   for (const el of desired) {
-    applyShift(el as HTMLElement);
+    applyShift(el as HTMLElement, pitchPx);
   }
   state.shifted = desired;
   state.gapBefore = firstShifted;
   state.active = true;
+  state.container = container as HTMLElement;
 
-  // Gap center in layout coordinates (offsetTop ignores transforms).
-  const gapLayoutTop = firstShifted
-    ? firstShifted.offsetTop
-    : wrappers.length > 0
-      ? wrappers[wrappers.length - 1].offsetTop +
-        wrappers[wrappers.length - 1].offsetHeight
-      : 0;
+  // Exact layout offset of the future header's border-box top in fresh DOM.
+  let headerOffsetTop: number;
+  if (firstShifted) {
+    const mt = computedMarginPx(doc, firstShifted, "margin-top", 0);
+    headerOffsetTop = firstShifted.offsetTop - mt;
+  } else {
+    const last = wrappers[wrappers.length - 1];
+    if (last) {
+      const mb = computedMarginPx(
+        doc,
+        last,
+        "margin-bottom",
+        DEFAULT_MARGIN_BOTTOM_PX,
+      );
+      headerOffsetTop = last.offsetTop + last.offsetHeight + mb;
+    } else {
+      headerOffsetTop = 0;
+    }
+  }
+  state.headerOffsetTop = headerOffsetTop;
 
   cancelIndicatorTimeout(doc, state);
-  const top = `${gapLayoutTop + GAP_HEIGHT_PX / 2 - 0.5}px`;
+  // The bar has `transform: translateY(-50%) scaleX(...)` and height 1px, so
+  // setting `top` to the exact header center Y places its rendered line center
+  // right on the midpoint of the future header box.
+  const top = `${headerOffsetTop + HEADER_HEIGHT_PX / 2}px`;
+
+  if (immediate) {
+    let immediateIndicator = state.indicator;
+    if (!immediateIndicator || !immediateIndicator.isConnected) {
+      immediateIndicator = doc.createElement("div");
+      immediateIndicator.className = INDICATOR_CLASS;
+      container.appendChild(immediateIndicator);
+      state.indicator = immediateIndicator;
+    }
+    const freezeTargets: HTMLElement[] = [...shiftables, immediateIndicator];
+    const saved = freezeTargets.map((el) => ({
+      el,
+      value: el.style.getPropertyValue("transition"),
+      priority: el.style.getPropertyPriority("transition"),
+    }));
+    for (const el of freezeTargets) {
+      el.style.setProperty("transition", "none", "important");
+    }
+
+    immediateIndicator.style.top = top;
+    immediateIndicator.style.setProperty("--vt-indicator-scale", "1");
+    immediateIndicator.style.opacity = "1";
+
+    void container.offsetHeight;
+    for (const s of saved) {
+      if (s.value) s.el.style.setProperty("transition", s.value, s.priority);
+      else s.el.style.removeProperty("transition");
+    }
+    return;
+  }
+
+  const topStr = top;
   let indicator = state.indicator;
   if (!indicator || !indicator.isConnected) {
     indicator = doc.createElement("div");
     indicator.className = INDICATOR_CLASS;
-    indicator.style.top = top;
+    indicator.style.top = topStr;
     indicator.style.setProperty("--vt-indicator-scale", "0");
     container.appendChild(indicator);
     state.indicator = indicator;
     // Commit the collapsed, transparent state before growing from the middle.
     void indicator.offsetHeight;
   }
-  indicator.style.top = top;
+  indicator.style.top = topStr;
   indicator.style.setProperty("--vt-indicator-scale", "1");
   indicator.style.opacity = "1";
 }
 
 /**
+ * Client-space top-left position of the header landing slot for the currently
+ * shown gap (before any drop re-render). Returns null when no gap is active.
+ */
+export function getCategoryGapLandingRect(
+  doc: Document,
+  sourceLeft: number,
+): { left: number; top: number } | null {
+  const state = (doc as any)[STATE_KEY] as CategoryGapPreviewState | undefined;
+  if (!state || !state.active || !state.container?.isConnected) return null;
+  const cr = state.container.getBoundingClientRect();
+  return {
+    left: sourceLeft,
+    top: cr.top + (state.container.clientTop || 0) + state.headerOffsetTop,
+  };
+}
+
+/**
  * Clear the gap preview. With animate=true the shifted wrappers slide back
  * via their transform transition and the bar fades out; otherwise everything
- * is removed instantly (used on drop, right before the re-render).
+ * is removed instantly.
  */
 export function clearCategoryGapPreview(doc: Document, animate = true): void {
   const state = (doc as any)[STATE_KEY] as CategoryGapPreviewState | undefined;
@@ -247,7 +366,7 @@ export function spawnGapIndicatorFadeOut(
     container.appendChild(indicator);
     state.indicator = indicator;
   }
-  indicator.style.top = `${layoutTopPx + GAP_HEIGHT_PX / 2 - 0.5}px`;
+  indicator.style.top = `${layoutTopPx + HEADER_HEIGHT_PX / 2}px`;
   indicator.style.setProperty("--vt-indicator-scale", "1");
   indicator.style.opacity = "1";
   // Commit the fully visible state, then fade out.

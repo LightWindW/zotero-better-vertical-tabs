@@ -41,24 +41,22 @@ function clearState(wrapper: HTMLElement): void {
 
 function finishAnimation(wrapper: HTMLElement): void {
   const items = getItemsContainer(wrapper);
-  if (items) items.style.height = "";
+  if (items) {
+    items.style.height = "";
+    items.style.removeProperty("padding-top");
+    items.style.removeProperty("padding-bottom");
+  }
   wrapper.classList.remove(ANIMATION_CLASS);
   clearState(wrapper);
 }
 
-function forceReflow(element: HTMLElement): void {
-  void element.offsetHeight;
+function parsePx(value: string | undefined): number {
+  const n = value ? parseFloat(value) : NaN;
+  return Number.isFinite(n) ? n : 0;
 }
 
-function nextFrame(doc: Document, fn: () => void): void {
-  const win = getWindow(doc);
-  if (!win) {
-    fn();
-    return;
-  }
-  win.requestAnimationFrame(() => {
-    win.requestAnimationFrame(fn);
-  });
+function forceReflow(element: HTMLElement): void {
+  void element.offsetHeight;
 }
 
 function scheduleFinish(doc: Document, wrapper: HTMLElement): void {
@@ -94,43 +92,63 @@ export function toggleCategoryCollapseAnimated(
 ): boolean {
   const targetCollapsed = !wrapper.classList.contains("collapsed");
 
-  // Cancel any in-progress animation first so we can re-measure from the
-  // current interpolated height without the old cleanup overwriting us.
-  cancelCategoryCollapseAnimation(wrapper);
+  // Cancel any in-progress animation first (clearing stale inline height and
+  // padding so measurements reflect the true current interpolated box).
+  cancelCategoryCollapseAnimation(wrapper, { reset: true });
 
   const items = getItemsContainer(wrapper);
   if (!items) {
     wrapper.classList.toggle("collapsed", targetCollapsed);
     return targetCollapsed;
   }
+  const win = getWindow(doc);
 
-  if (targetCollapsed) {
-    // Collapse: pin items at its current rendered height, then add .collapsed
-    // for the chevron and let .vt-height-animating keep items visible during
-    // the transition to 0.
-    const startHeight = items.getBoundingClientRect().height;
-    items.style.height = `${startHeight}px`;
-    wrapper.classList.add("collapsed");
-    wrapper.classList.add(ANIMATION_CLASS);
-    forceReflow(items);
-    nextFrame(doc, () => {
-      items.style.height = "0px";
-    });
-  } else {
-    // Expand: pin items at their current rendered height before removing
-    // .collapsed so the wrapper does not flash open. The pinned value is ~0
-    // for a fully collapsed category, or the interpolated height when
-    // reversing a collapse mid-animation (seamless reverse).
-    const startHeight = items.getBoundingClientRect().height;
-    items.style.height = `${startHeight}px`;
-    wrapper.classList.remove("collapsed");
-    wrapper.classList.add(ANIMATION_CLASS);
-    forceReflow(items);
-    const targetHeight = items.scrollHeight;
-    nextFrame(doc, () => {
-      items.style.height = `${targetHeight}px`;
-    });
-  }
+  // Measure start geometry INCLUDING vertical padding: `.vertical-tabs-items`
+  // has `padding: 2px 0` (4px) which `.collapsed` zeroes out without a
+  // transition. If padding is not pinned too, removing `.collapsed` on an
+  // empty category jumps border-box height 0 -> 4px before reflow, leaving
+  // nothing for the height transition to animate (the 4px snap).
+  const cs = win?.getComputedStyle(items);
+  const startHeight = items.getBoundingClientRect().height;
+  const startPt = parsePx(cs?.getPropertyValue("padding-top"));
+  const startPb = parsePx(cs?.getPropertyValue("padding-bottom"));
+
+  items.style.boxSizing = "border-box";
+  items.style.height = `${startHeight}px`;
+  items.style.paddingTop = `${startPt}px`;
+  items.style.paddingBottom = `${startPb}px`;
+  wrapper.classList.toggle("collapsed", targetCollapsed);
+  wrapper.classList.add(ANIMATION_CLASS);
+
+  // Measure target natural geometry with transition frozen and inline
+  // height/padding released so CSS (2px padding or 0px collapsed) supplies it.
+  items.style.setProperty("transition", "none", "important");
+  items.style.height = targetCollapsed ? "0px" : "auto";
+  items.style.paddingTop = targetCollapsed ? "0px" : "";
+  items.style.paddingBottom = targetCollapsed ? "0px" : "";
+  forceReflow(items);
+  const naturalH = items.getBoundingClientRect().height;
+  const targetCs = win?.getComputedStyle(items);
+  const targetPt = targetCollapsed
+    ? 0
+    : parsePx(targetCs?.getPropertyValue("padding-top"));
+  const targetPb = targetCollapsed
+    ? 0
+    : parsePx(targetCs?.getPropertyValue("padding-bottom"));
+  const targetHeight = targetCollapsed ? 0 : naturalH;
+
+  // Restore pinned start values and commit with transitions still frozen.
+  items.style.height = `${startHeight}px`;
+  items.style.paddingTop = `${startPt}px`;
+  items.style.paddingBottom = `${startPb}px`;
+  forceReflow(items);
+  items.style.removeProperty("transition");
+
+  // Write target synchronously (start already committed via reflow above):
+  // CSS .vt-height-animating transitions height AND vertical padding together.
+  items.style.height = `${targetHeight}px`;
+  items.style.paddingTop = `${targetPt}px`;
+  items.style.paddingBottom = `${targetPb}px`;
 
   scheduleFinish(doc, wrapper);
   return targetCollapsed;
@@ -157,6 +175,10 @@ export function cancelCategoryCollapseAnimation(
   wrapper.classList.remove(ANIMATION_CLASS);
   if (options.reset) {
     const items = getItemsContainer(wrapper);
-    if (items) items.style.height = "";
+    if (items) {
+      items.style.height = "";
+      items.style.removeProperty("padding-top");
+      items.style.removeProperty("padding-bottom");
+    }
   }
 }

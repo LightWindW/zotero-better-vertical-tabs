@@ -198,7 +198,7 @@ export function attachDropZoneDragEvents(
       // dragover smoothly transition the height instead of jumping.
       const sidebar = doc.getElementById(SIDEBAR_ID);
       if (!sidebar?.contains(related) && !isDropRenderPending(doc)) {
-        clearDropPreview(doc);
+        clearDropPreview(doc, true);
       }
     }
   });

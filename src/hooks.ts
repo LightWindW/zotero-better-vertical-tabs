@@ -10,8 +10,16 @@ import {
   registerSyncShutdown,
   unregisterSyncShutdown,
 } from "./modules/sync/syncService";
+import {
+  startFastDragThreshold,
+  stopFastDragThreshold,
+} from "./modules/drag/dragThreshold";
 
 async function onStartup() {
+  // Must run synchronously before the first `await`: Gecko caches the native
+  // drag threshold statically on first drag gesture in the process.
+  startFastDragThreshold();
+
   await Promise.all([
     Zotero.initializationPromise,
     Zotero.unlockPromise,
@@ -70,6 +78,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 }
 
 async function onShutdown(): Promise<void> {
+  stopFastDragThreshold();
   await flushSyncBeforeClose();
   unregisterSyncShutdown();
   for (const win of Zotero.getMainWindows()) {

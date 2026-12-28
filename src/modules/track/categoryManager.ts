@@ -184,7 +184,7 @@ function showContextMenu(
         : lightToDark(c)
       : c;
     swatch.style.cssText = `
-      width: 18px; height: 18px; border-radius: 3px; cursor: pointer;
+      width: 18px; height: 18px; border-radius: 3px; cursor: default;
       background: ${displayColor};
       border: ${currentColor === c ? mc.swatchBorderSelected : mc.swatchBorder};
     `;
@@ -220,7 +220,7 @@ function showContextMenu(
   ) as HTMLElement;
   renameItem.textContent = getString("vertical-tabs-rename");
   renameItem.style.cssText =
-    "padding: 6px 16px; cursor: pointer; white-space: nowrap; font-family: message-box;";
+    "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
   renameItem.addEventListener("mouseenter", () => {
     renameItem.style.background = mc.hoverBg;
   });
@@ -296,7 +296,7 @@ function showContextMenu(
   ) as HTMLElement;
   saveItem.textContent = getString("vertical-tabs-save-category");
   saveItem.style.cssText =
-    "padding: 6px 16px; cursor: pointer; white-space: nowrap; font-family: message-box;";
+    "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
   saveItem.addEventListener("mouseenter", () => {
     saveItem.style.background = mc.hoverBg;
   });
@@ -327,7 +327,7 @@ function showContextMenu(
   ) as HTMLElement;
   deleteItem.textContent = getString("vertical-tabs-delete");
   deleteItem.style.cssText =
-    "padding: 6px 16px; cursor: pointer; white-space: nowrap; font-family: message-box;";
+    "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
   deleteItem.addEventListener("mouseenter", () => {
     deleteItem.style.background = mc.hoverBg;
   });

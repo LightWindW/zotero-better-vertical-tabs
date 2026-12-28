@@ -42,13 +42,26 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
       border: 0;
       outline: 0;
       box-shadow: none;
-      cursor: pointer;
+      cursor: default;
       padding: 4px;
       border-radius: 4px;
       display: flex;
       align-items: center;
       justify-content: center;
       transition: background 0.15s ease-out;
+    }
+
+    /* All VT popup menus (More, sync, item context, category context) keep the
+       default arrow cursor on their action rows and child icons. */
+    .vertical-tabs-more-menu,
+    .vertical-tabs-more-menu *,
+    #vertical-tabs-item-menu,
+    #vertical-tabs-item-menu *,
+    #vertical-tabs-context-menu,
+    #vertical-tabs-context-menu *,
+    #vt-reader-cat-menu,
+    #vt-reader-cat-menu * {
+      cursor: default !important;
     }
 
     .vt-action-btn::-moz-focus-inner {

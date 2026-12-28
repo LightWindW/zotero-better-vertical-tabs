@@ -110,7 +110,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
     #${SIDEBAR_ID} .vertical-tabs-pin-btn {
       background: transparent;
       border: none;
-      cursor: pointer;
+      cursor: default;
       padding: 4px;
       margin-right: 4px;
       display: flex;
@@ -137,7 +137,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       position: relative;
       background: transparent;
       border: none;
-      cursor: pointer;
+      cursor: default;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -215,6 +215,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
     }
 
     #${SIDEBAR_ID} .vertical-tabs-more-btn:hover,
+    #${SIDEBAR_ID} .vertical-tabs-more-btn.vertical-tabs-more-btn-menu-open,
     #${SIDEBAR_ID} .vertical-tabs-sync-btn:hover {
       background: var(--material-button-hover, rgba(0, 0, 0, 0.06));
       border-radius: 4px;
@@ -241,11 +242,12 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
     #${SIDEBAR_ID} .vertical-tabs-category {
       display: grid;
       grid-template-rows: auto 1fr;
-      transition: grid-template-rows 0s ease, outline-color 0.3s ease, background 0.3s ease, transform 0.25s var(--vt-drag-spring);
+      transition: grid-template-rows 0s ease, background 0.3s ease, transform 0.25s var(--vt-drag-spring);
       margin-bottom: 2px;
       position: relative;
-      outline: 1px dashed transparent;
-      outline-offset: -1px;
+      /* Dashed drop frame is drawn on the floating ::after overlay, never as
+         a border/outline on the grid container itself. */
+      outline: none;
       border-radius: 4px;
     }
 
@@ -257,7 +259,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       box-sizing: border-box;
       overflow: hidden;
       padding: 4px 12px 4px 10px;
-      cursor: pointer;
+      cursor: default;
       gap: 6px;
       position: relative;
       transition: padding 0.2s ease-out, gap 0.2s ease-out, background 0.2s ease;

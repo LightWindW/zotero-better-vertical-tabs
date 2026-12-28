@@ -199,14 +199,16 @@ function isDragSourceCollapsed(container: Element): boolean {
 /**
  * Height of the ONE-ROW insertion placeholder (row shift + green bar):
  * 1. the actually dragged row (rect, registered at dragstart before it
- *    collapses) + one collapsed gap when inserting into another container,
+ *    collapses) + one collapsed inter-row gap for ANY non-empty container,
  * 2. the target container's first layout row (external drags),
  * 3. the configured baseline (empty container: both margins are added).
  *
- * Inserting back into the SAME container needs the row height only: collapsing
- * it does NOT merge the two 4px margins around it (the collapsed row keeps its
- * own block box, `overflow: hidden`), so the rows below move up by exactly the
- * row height and the placeholder moves them back by the same amount.
+ * Why same-container ALSO adds the gap: the collapsed source proxy is a 0px
+ * height, 0px margin block box. Neighbouring 4px margins collapse THROUGH/ACROSS
+ * it into ONE 4px gap, so removing the row from layout moves the rows below up
+ * by `rowHeight + 4px` (not just `rowHeight`). Shifting the gap rows back by
+ * `rowHeight + gap` therefore lands them on their exact original screen
+ * positions with zero upward drift, and restores the container's height.
  */
 export function getPlaceholderHeight(
   doc: Document,
@@ -221,7 +223,6 @@ export function getPlaceholderHeight(
     // The dropped row becomes the only row: both of its margins are new.
     return effective + metrics.edgeMargins;
   }
-  if (isSameDragContainer(doc, container)) return effective;
   return effective + metrics.gap;
 }
 

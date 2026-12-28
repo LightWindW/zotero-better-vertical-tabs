@@ -52,6 +52,17 @@ function clearAnimationTimer(doc: Document): void {
   delete (doc as any)[ANIMATION_TIMER_KEY];
 }
 
+/**
+ * Drop a pending (not yet consumed) release mark and any running release timer
+ * without touching DOM. Used after a float-card category handoff so a render
+ * arriving AFTER the 280ms flight never replays a fade-in / expand under the
+ * already-landed header.
+ */
+export function clearCategoryRelease(doc: Document): void {
+  clearAnimationTimer(doc);
+  releaseMark.clear(doc);
+}
+
 export function markCategoryRelease(
   doc: Document,
   info: CategoryReleaseInfo,
@@ -84,6 +95,20 @@ export function playCategoryRelease(
   // drop stale gap bookkeeping (do NOT spawn a second bar over the collapsing one).
   if (isFloatDragActive(doc)) {
     resetCategoryGapPreview(doc);
+    // If the fresh DOM was rebuilt mid-flight for a previously expanded
+    // category, hold its fresh wrapper at the same one-header placeholder
+    // geometry as the pre-render slot so siblings below do not pop open under
+    // the flying header; the float handoff unfolds items smoothly on arrival.
+    if (el && !info.wasCollapsed) {
+      el.classList.add("collapsed");
+      const items = el.querySelector(
+        ":scope > .vertical-tabs-items",
+      ) as HTMLElement | null;
+      if (items) {
+        items.style.height = "0px";
+        items.style.removeProperty("opacity");
+      }
+    }
     return;
   }
   if (!el) return;
@@ -128,6 +153,5 @@ export function playCategoryRelease(
  * pending header-fade timer so a closed window cannot keep them alive.
  */
 export function destroyCategoryRelease(doc: Document): void {
-  clearAnimationTimer(doc);
-  releaseMark.clear(doc);
+  clearCategoryRelease(doc);
 }

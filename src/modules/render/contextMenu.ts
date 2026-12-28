@@ -139,7 +139,7 @@ function createMenuShell(doc: Document, x: number, y: number): MenuShell {
     const el = createEl(doc, "div");
     el.textContent = label;
     el.style.cssText =
-      "padding: 6px 16px; cursor: pointer; white-space: nowrap; font-family: message-box;";
+      "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
     el.addEventListener("mouseenter", () => {
       el.style.background = mc.hoverBg;
     });

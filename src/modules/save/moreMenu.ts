@@ -10,7 +10,6 @@ import {
   settingIcon,
   starIcon,
   svgElement,
-  tabsIcon,
   upArrowIcon,
   yesIcon,
 } from "../ui/iconSvgs";
@@ -37,6 +36,9 @@ import {
   SIDEBAR_ID,
   type ExpandMode,
 } from "../sidebar/sidebar";
+
+/** Class kept on the More button while its popup menu is open (hover look). */
+export const MORE_MENU_ANCHOR_OPEN_CLASS = "vertical-tabs-more-btn-menu-open";
 
 export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
   dispatchVtEvent(doc, "vertical-tabs:close-sync-menu");
@@ -89,7 +91,8 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
       action: () => dispatchVtEvent(doc, "vertical-tabs:show-import-dialog"),
     },
     {
-      icon: tabsIcon(iconColor),
+      // No leading icon: keep the empty 16x16 slot as a blank placeholder.
+      icon: "",
       label: isNativeTabBarHidden()
         ? getString("vertical-tabs-show-native-tab-bar")
         : getString("vertical-tabs-hide-native-tab-bar"),
@@ -190,7 +193,7 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
       align-items: center;
       gap: 8px;
       padding: 8px 16px;
-      cursor: pointer;
+      cursor: default;
       white-space: nowrap;
       font-family: message-box;
     `;
@@ -250,6 +253,7 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
   }
 
   doc.documentElement?.appendChild(menu);
+  anchorEl.classList.add(MORE_MENU_ANCHOR_OPEN_CLASS);
   // Clamp the menu inside the window and play the shared appear animation
   // (identical keyframes to the other VT popups). The anchor stays "below the
   // button", aligned with its left edge.
@@ -287,6 +291,7 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
   const sidebar = doc.getElementById(SIDEBAR_ID);
 
   const closeMoreMenu = (animate: boolean): void => {
+    anchorEl.classList.remove(MORE_MENU_ANCHOR_OPEN_CLASS);
     if (!menu.isConnected) return;
     doc.removeEventListener("vertical-tabs:close-more-menu", closeByRequest);
     anchorEl.removeEventListener("mouseenter", onAnchorEnter);

@@ -126,9 +126,19 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
       font-size: 13px;
       line-height: 1.3;
       color: var(--material-text, #222);
-      background: var(--material-background, #fff);
+      /* Plain (non-highlighted) source tabs set --vt-float-card-bg inline
+         (#F2F2F2 light / #303030 dark); category headers set it to their own
+         background color. Highlighted (.active) tabs leave it unset and use
+         default --material-background here (#626262 in dark below). CSS
+         variable (not inline background-color) so removing inline
+         background-color at surface-alpha >= 1 still keeps the color. */
+      background-color: var(--vt-float-card-bg, var(--material-background, #fff));
       box-shadow: 0 14px 32px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.12);
       outline: 1px solid rgba(0, 0, 0, 0.08);
+      /* Position is rAF-driven; entrance/exit ease-out fades animate ONLY the
+         card surface (background/shadow/outline alpha) inline, never card or
+         inner text opacity; never CSS transition. */
+      transition: none;
       transform-origin: 0 0;
       will-change: transform;
       --vt-drag-spring: linear(0, 0.008, 0.03, 0.075, 0.14, 0.22, 0.35, 0.55, 0.72, 0.86, 0.94, 0.985, 1.008, 1.012, 1.006, 1.001, 1);
@@ -150,7 +160,18 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
       top: 10%;
       width: 1.8px;
       height: 80%;
+      border-radius: 0.5px;
+      background: #2e8b52;
+      opacity: 0;
+      z-index: 20;
       pointer-events: none;
+      transition: none;
+    }
+
+    /* Float card lives outside #SIDEBAR_ID: carry the reader-loaded green bar
+       visibility rule onto the card itself so it never disappears mid-drag. */
+    .vt-drag-float-card.reader-loaded .vertical-tabs-item-reader-loaded-indicator {
+      opacity: 1;
     }
 
     .vt-drag-float-card .vertical-tabs-item-icon {
@@ -281,8 +302,11 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
 
     @media (prefers-color-scheme: dark) {
       .vt-drag-float-card {
-        background: var(--material-background, #333333);
+        background-color: var(--vt-float-card-bg, #626262);
         outline-color: rgba(255, 255, 255, 0.1);
+      }
+      .vt-drag-float-card .vertical-tabs-item-reader-loaded-indicator {
+        background: #4a9e6e;
       }
       .vt-drag-float-category .vertical-tabs-count {
         background: rgba(255, 255, 255, 0.12);
@@ -343,6 +367,19 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
         padding 0.2s ease-out,
         gap 0.2s ease-out,
         margin 0.2s ease-out;
+      will-change: transform;
+    }
+
+    /* Preview gap collapse (leaving this category for another slot): slide
+       rows back with plain ease-out and NO ripple delay / spring overshoot,
+       synchronized with the container's inline 0.25s ease-out height release. */
+    #${SIDEBAR_ID} .vertical-tabs-item.vt-preview-unshift-ease {
+      transform: translateY(0px);
+      transition:
+        transform 0.25s ease-out,
+        background 0.2s ease,
+        box-shadow 0.2s ease;
+      transition-delay: 0ms;
       will-change: transform;
     }
 

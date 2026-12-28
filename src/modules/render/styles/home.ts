@@ -140,7 +140,7 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       height: 36px;
       margin: 4px;
       padding: 4px 12px 4px 9px;
-      cursor: pointer;
+      cursor: default;
       gap: 8px;
       position: relative;
       border-radius: 5px;
@@ -218,15 +218,14 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       flex: 1;
       min-height: 32px;
       padding: 4px 0;
-      transition: background 0.3s ease, outline-color 0.3s ease, transform 0.2s ease-out;
-      outline: 1px dashed transparent;
-      outline-offset: -1px;
+      transition: background 0.3s ease, transform 0.2s ease-out;
+      outline: none;
       position: relative;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-drop-zone.vt-drop-zone-preview {
       min-height: var(--vt-category-preview-height, 32px);
-      transition: min-height 0.45s ease-out, background 0.3s ease, outline-color 0.3s ease;
+      transition: min-height 0.45s ease-out, background 0.3s ease;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-drop-zone.vertical-tabs-drop-zone-empty {
@@ -237,10 +236,6 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       /* 展开/折叠动画期间侧栏变窄：空列表文案保持一行，不跟随宽度换行。 */
       white-space: nowrap;
       overflow: hidden;
-    }
-
-    #${SIDEBAR_ID} .vertical-tabs-drop-zone.drag-over {
-      outline-color: #999;
     }
 
     /* Quick-create-category drop zone pinned above the categories container.

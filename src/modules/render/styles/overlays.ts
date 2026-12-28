@@ -10,13 +10,9 @@ export const overlaysStyles = `      #${SIDEBAR_ID} .vertical-tabs-item-reader-l
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
       }
 
-      #${SIDEBAR_ID} .vertical-tabs-category.drag-over {
-        outline-color: #888;
-        transition: none;
-      }
-
+      #${SIDEBAR_ID} .vertical-tabs-category.drag-over,
       #${SIDEBAR_ID} .vertical-tabs-drop-zone.drag-over {
-        outline-color: #888;
+        --vt-drop-outline-color: #888;
       }
 
       #${SIDEBAR_ID} .vertical-tabs-new-category-inner {
@@ -142,6 +138,17 @@ export const overlaysStyles = `      #${SIDEBAR_ID} .vertical-tabs-item-reader-l
       .vertical-tabs-more-menu-item .vertical-tabs-features-pill {
         background: rgba(74, 158, 110, 0.18);
         color: #6fbf8f;
+      }
+
+      /* Light insertion line in dark mode: --material-text fallback made the
+         base 15% mix dark gray on the dark sidebar background. */
+      #${SIDEBAR_ID} .vertical-tabs-item::before,
+      #${SIDEBAR_ID} .vertical-tabs-item::after,
+      #${SIDEBAR_ID} .vertical-tabs-drop-zone::before,
+      #${SIDEBAR_ID} .vertical-tabs-items.vt-drop-preview-top-gap::before,
+      #${SIDEBAR_ID} .vertical-tabs-category-gap-indicator,
+      #${SIDEBAR_ID} .vertical-tabs-library-drop-indicator {
+        background: rgba(230, 230, 230, 0.6);
       }
     }
 

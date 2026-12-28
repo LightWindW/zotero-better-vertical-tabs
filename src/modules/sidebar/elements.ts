@@ -17,6 +17,10 @@ import {
   clearContextPaneOffset,
   observeContextPaneOffset,
 } from "./contextPaneLayout";
+import {
+  clearItemPaneAutoCollapse,
+  observeItemPaneAutoCollapse,
+} from "./itemPaneCollapse";
 
 /** Default floating-sidebar width (px); used by the pref migration module. */
 export const DEFAULT_WIDTH = 260;
@@ -53,6 +57,7 @@ export function findOrCreateWrapper(
   let splitter = doc.getElementById(SPLITTER_ID) as HTMLElement | null;
   if (wrapper && splitter) {
     observeContextPaneOffset(doc, wrapper, splitter);
+    observeItemPaneAutoCollapse(doc, wrapper);
     return { wrapper, splitter };
   }
 
@@ -114,6 +119,7 @@ export function findOrCreateWrapper(
   }
 
   observeContextPaneOffset(doc, wrapper, splitter);
+  observeItemPaneAutoCollapse(doc, wrapper);
   return { wrapper, splitter };
 }
 
@@ -127,6 +133,7 @@ function getSplitter(doc: Document): HTMLElement | null {
 
 export function removeWrapper(doc: Document): void {
   clearContextPaneOffset(doc);
+  clearItemPaneAutoCollapse(doc, true);
   getWrapper(doc)?.remove();
   getSplitter(doc)?.remove();
   clearWidthObserver(doc);

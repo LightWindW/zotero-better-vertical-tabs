@@ -139,7 +139,8 @@ function handleCategoryHoverEnd(event: Event): void {
   hideCard(doc, "category", HIDE_DELAY_MS);
 }
 
-/** Click / right-click / drag on a header dismisses the card immediately.
+/** Click / right-click on a header dismisses the card immediately; drag start
+ * fades it out via the shared opacity transition instead of display:none.
  * A null owner bypasses the shell's owner guard on purpose: the card must go
  * away even when the ITEM card (not the category card) is the visible one. */
 function handleDismiss(event: Event): void {
@@ -148,6 +149,10 @@ function handleDismiss(event: Event): void {
   if (!doc || typeof doc.getElementById !== "function") return;
   clearShowTimeout();
   _categorySuppressed = true;
+  if (event.type === "dragstart") {
+    hideCard(doc, null, 0);
+    return;
+  }
   hideCardNow(doc, null);
 }
 

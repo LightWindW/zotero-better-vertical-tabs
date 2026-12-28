@@ -1,31 +1,93 @@
 /**
- * Category reorder drag: source-side animation sequence.
+ * Category reorder drag: source-side slot state.
  *
- * When the user starts dragging a category header:
- * 1. (next frame, after the native drag image is captured) the source
- *    category smoothly collapses if it was expanded — the standard 0.45s
- *    collapse animation, persisted state untouched;
- * 2. once collapsed, the whole wrapper fades and shrinks to zero height
- *    (0.3s), so the original slot disappears and the list closes up.
+ * When the user starts dragging a category header, the header node itself
+ * becomes the floating card (floatDragCard.ts) and the source wrapper stays
+ * in its original DOM position with a fixed ZERO flow footprint (height 0,
+ * margins 0, invisible, transitions off). Unlike normal tabs — which close a
+ * collapsed proxy in flow — the category gap preview reserves space purely
+ * via transforms (`applyCategoryGapPreview`), so a constant 0px flow
+ * footprint makes layout `offsetTop`s exact and stable for the whole drag.
  *
- * On cancel (dragend without a successful drop) the sequence reverses: the
- * wrapper fades back in and re-expands if it was expanded before the drag.
- * On a successful drop the reorder re-render replaces the DOM and the
- * release animation (categoryRelease.ts) takes over on the fresh wrapper.
+ * The origin gap is opened IMMEDIATELY and synchronously on dragstart (no
+ * waiting for rAF, no collapse/fade-out animation): the original position
+ * keeps a header-sized blank placeholder + insertion line from the very first
+ * painted frame, exactly like normal item drags.
+ *
+ * Wrapper geometry/styles are restored on release by floatDragCard.ts's
+ * landing/cancel handoff (`normalizeSourceCategoryWrapper`). Persisted
+ * collapsed state is never modified during the drag.
  */
 
-import {
-  cancelCategoryCollapseAnimation,
-  COLLAPSE_ANIMATION_MS,
-  toggleCategoryCollapseAnimated,
-} from "../render/categoryCollapse";
+import { cancelCategoryCollapseAnimation } from "../render/categoryCollapse";
+import { applyCategoryGapPreview } from "./categoryGapPreview";
 
 const STATE_KEY = "__vtCategoryDragSourceState";
-const SOURCE_FADE_MS = 300;
-/** Collapsed wrapper visual height (category header height). */
-const COLLAPSED_WRAPPER_HEIGHT_PX = 36;
+/** Expanded category drag start: items-skirt fold + below-rows glide duration. */
+export const CATEGORY_ITEMS_FOLD_MS = 480;
+/** Class/rule pairing for the slow ease-out upward glide below the source. */
+const SOURCE_FOLD_GLIDE_CLASS = "vt-source-fold-glide";
+const SOURCE_FOLD_EXTRA_VAR = "--vt-source-fold-extra";
+const INDICATOR_CLASS = "vertical-tabs-category-gap-indicator";
+const SHIFT_VAR = "--vt-drop-shift-y";
 
-type SourcePhase = "collapsing" | "fading" | "hidden" | "restoring";
+/**
+ * Flow height removed from the source wrapper when an expanded category's
+ * items are lifted into the floating skirt (`headerH + itemsH + margins`),
+ * recorded by floatDragCard.ts just before `startCategoryDragSource` runs so
+ * below-source rows can be compensated at their exact pre-drag screen
+ * positions on frame 1 and glided up over CATEGORY_ITEMS_FOLD_MS.
+ */
+let pendingRemovedFlowPx: number | null = null;
+
+export function noteExpandedCategoryDragFlow(removedOuterFlowPx: number): void {
+  pendingRemovedFlowPx = removedOuterFlowPx;
+}
+
+function consumePendingRemovedFlow(): number | null {
+  const v = pendingRemovedFlowPx;
+  pendingRemovedFlowPx = null;
+  return v;
+}
+
+/**
+ * Remove the fold-glide class/var without any visual jump on the release
+ * frame: each glide child's current interpolated transform Y is carried into
+ * `--vt-drop-shift-y` (stylesheet-driven, no inline `transform` left behind)
+ * so downstream `finishFloatDrag` FLIP measurements read the exact on-screen
+ * positions and clean up the classes/vars themselves.
+ */
+function clearSourceFoldGlide(wrapper: HTMLElement): void {
+  const container = wrapper.parentElement as HTMLElement | null;
+  if (!container || !container.children) return;
+  const win = wrapper.ownerDocument?.defaultView;
+  for (const child of Array.from(container.children)) {
+    const el = child as HTMLElement;
+    if (!el.classList || !el.classList.contains(SOURCE_FOLD_GLIDE_CLASS)) {
+      continue;
+    }
+    let ty = 0;
+    if (win?.getComputedStyle) {
+      const tf = win.getComputedStyle(el).transform;
+      if (tf && tf !== "none" && tf.startsWith("matrix")) {
+        const parts = tf.slice(tf.indexOf("(") + 1, -1).split(",");
+        const parsed = parseFloat(parts[5] ?? "");
+        if (Number.isFinite(parsed)) ty = parsed;
+      }
+    }
+    el.classList.remove(SOURCE_FOLD_GLIDE_CLASS);
+    if (Math.abs(ty) > 0.05) {
+      el.style.setProperty(SHIFT_VAR, `${ty}px`);
+      el.classList.add("vt-drop-preview-shift");
+    } else {
+      el.style.removeProperty(SHIFT_VAR);
+      el.classList.remove("vt-drop-preview-shift");
+    }
+  }
+  container.style.removeProperty(SOURCE_FOLD_EXTRA_VAR);
+}
+
+type SourcePhase = "source-slot" | "restoring";
 
 interface CategoryDragSourceState {
   categoryId: string;
@@ -33,7 +95,6 @@ interface CategoryDragSourceState {
   wrapper: HTMLElement;
   phase: SourcePhase;
   timeouts: number[];
-  /** Pending "capture the native drag image, then start the fade" frame. */
   rafId: number | null;
   dropped: boolean;
 }
@@ -74,57 +135,99 @@ export function startCategoryDragSource(
   if (prev) {
     cancelStateRaf(doc, prev);
     clearStateTimeouts(doc, prev);
+    clearSourceFoldGlide(prev.wrapper);
     delete (doc as any)[STATE_KEY];
   }
 
+  const removedFlowPx = consumePendingRemovedFlow();
+  const wasCollapsed = wrapper.classList.contains("collapsed");
   const state: CategoryDragSourceState = {
     categoryId,
-    wasCollapsed: wrapper.classList.contains("collapsed"),
+    wasCollapsed,
     wrapper,
-    phase: "collapsing",
+    phase: "source-slot",
     timeouts: [],
     rafId: null,
     dropped: false,
   };
   (doc as any)[STATE_KEY] = state;
 
-  const win = doc.defaultView;
+  // Synchronously collapse the source wrapper to a 0-height, 0-margin box in
+  // its ORIGINAL DOM position. Because its own height/margins never changed its
+  // border-box top (`offsetTop`), the origin gap positioned relative to this
+  // wrapper sits at the exact pre-drag coordinates on frame 1.
+  cancelCategoryCollapseAnimation(wrapper, { reset: true });
+  wrapper.classList.add("collapsed", "vt-catdrag-source");
+  wrapper.style.setProperty("transition", "none", "important");
+  wrapper.style.setProperty("height", "0px", "important");
+  wrapper.style.setProperty("min-height", "0px", "important");
+  wrapper.style.setProperty("margin-top", "0px", "important");
+  wrapper.style.setProperty("margin-bottom", "0px", "important");
+  wrapper.style.setProperty("opacity", "0", "important");
+  wrapper.style.setProperty("overflow", "hidden", "important");
+  wrapper.style.setProperty("pointer-events", "none", "important");
+  const items = wrapper.querySelector(
+    ":scope > .vertical-tabs-items",
+  ) as HTMLElement | null;
+  if (items) {
+    items.style.removeProperty("height");
+    items.style.removeProperty("opacity");
+  }
 
-  const fadeOutWrapper = () => {
-    if (!wrapper.isConnected || peekState(doc) !== state) return;
-    state.phase = "fading";
-    wrapper.classList.add("vt-catdrag-source");
-    wrapper.style.height = `${wrapper.getBoundingClientRect().height}px`;
-    wrapper.style.opacity = "1";
-    void wrapper.offsetHeight;
-    wrapper.style.height = "0px";
-    wrapper.style.opacity = "0";
-    const t = win?.setTimeout(() => {
-      state.phase = "hidden";
-    }, SOURCE_FADE_MS);
-    if (t !== undefined) state.timeouts.push(t);
-  };
+  // Immediately reserve the blank placeholder + insertion line at the origin
+  // with all shift transitions frozen (same frame-1 guarantee as item drags).
+  applyCategoryGapPreview(doc, wrapper, "before", { immediate: true });
 
-  const begin = () => {
-    state.rafId = null;
-    if (!wrapper.isConnected || peekState(doc) !== state) return;
-    if (state.wasCollapsed) {
-      fadeOutWrapper();
-    } else {
-      // Play the standard smooth collapse, then fade the wrapper once the
-      // collapse completes.
-      toggleCategoryCollapseAnimated(doc, wrapper);
-      const t = win?.setTimeout(fadeOutWrapper, COLLAPSE_ANIMATION_MS);
-      if (t !== undefined) state.timeouts.push(t);
+  // Expanded source: its items area was lifted into the floating skirt, so
+  // every row below the source just lost `removedFlowPx` of layout height.
+  // Compensate them by `--vt-source-fold-extra` so frame 1 keeps them at their
+  // exact pre-drag screen positions (no jump behind the skirt), then release
+  // the extra to 0 with a 480ms ease-out transition so they glide up in
+  // lockstep with the folding skirt's bottom edge into the origin gap.
+  const container = wrapper.parentElement as HTMLElement | null;
+  if (!wasCollapsed && removedFlowPx !== null && container) {
+    const pitchPx = parseFloat(wrapper.style.getPropertyValue(SHIFT_VAR)) || 38;
+    const extra0 = removedFlowPx - pitchPx;
+    if (extra0 > 2) {
+      const glideEls: HTMLElement[] = [];
+      let seenWrapper = false;
+      for (const child of Array.from(container.children)) {
+        const el = child as HTMLElement;
+        if (el === wrapper) {
+          seenWrapper = true;
+          continue;
+        }
+        if (
+          !seenWrapper ||
+          !el.classList ||
+          el.classList.contains(INDICATOR_CLASS)
+        ) {
+          continue;
+        }
+        glideEls.push(el);
+      }
+
+      const savedTransitions = glideEls.map((el) => ({
+        el,
+        value: el.style.getPropertyValue("transition"),
+        priority: el.style.getPropertyPriority("transition"),
+      }));
+      for (const s of savedTransitions) {
+        s.el.classList.add(SOURCE_FOLD_GLIDE_CLASS);
+        s.el.style.setProperty("transition", "none", "important");
+      }
+      container.style.setProperty(SOURCE_FOLD_EXTRA_VAR, `${extra0}px`);
+      void container.offsetHeight;
+
+      for (const s of savedTransitions) {
+        if (s.value) s.el.style.setProperty("transition", s.value, s.priority);
+        else s.el.style.removeProperty("transition");
+      }
+      // Commit the restored 480ms ease-out transition BEFORE changing the var
+      // so the browser starts interpolating from the committed frame-1 state.
+      void container.offsetHeight;
+      container.style.setProperty(SOURCE_FOLD_EXTRA_VAR, "0px");
     }
-  };
-
-  // Defer one frame so the native drag image is captured from the pre-drag
-  // appearance (same pattern as the item-row dragstart).
-  if (win?.requestAnimationFrame) {
-    state.rafId = win.requestAnimationFrame(begin);
-  } else {
-    begin();
   }
 }
 
@@ -149,52 +252,32 @@ export function getCategoryDragSource(
 }
 
 /**
- * dragend: restore the source wrapper on cancel (fade back in, then
- * re-expand if it was expanded before the drag). After a successful drop
- * this only clears the state — the reorder re-render replaces the DOM.
+ * Legacy non-float restore (unused by the float-card path, which calls
+ * endCategoryDragSourceStateOnly and restores wrapper geometry itself).
  */
 export function endCategoryDragSource(doc: Document): void {
   const state = peekState(doc);
   if (!state) return;
   delete (doc as any)[STATE_KEY];
   clearStateTimeouts(doc, state);
+  cancelStateRaf(doc, state);
   if (state.dropped) return;
 
   const { wrapper } = state;
+  clearSourceFoldGlide(wrapper);
   if (!wrapper.isConnected) return;
   state.phase = "restoring";
-  const win = doc.defaultView;
-
-  // Stop any running collapse animation (keeping current inline values) and
-  // snap the items area to the collapsed end state — the wrapper fade/clip
-  // hides this correction.
-  cancelCategoryCollapseAnimation(wrapper);
-  wrapper.classList.add("collapsed");
-  const items = wrapper.querySelector(
-    ":scope > .vertical-tabs-items",
-  ) as HTMLElement | null;
-  if (items) items.style.height = "";
-
-  // Fade the wrapper back in from its current (possibly zero) geometry.
-  wrapper.classList.add("vt-catdrag-source");
-  wrapper.style.height = `${wrapper.getBoundingClientRect().height}px`;
-  wrapper.style.opacity =
-    doc.defaultView?.getComputedStyle(wrapper)?.opacity ?? "0";
-  void wrapper.offsetHeight;
-  wrapper.style.height = `${COLLAPSED_WRAPPER_HEIGHT_PX}px`;
-  wrapper.style.opacity = "1";
-
-  const t = win?.setTimeout(() => {
-    wrapper.classList.remove("vt-catdrag-source");
-    wrapper.style.height = "";
-    wrapper.style.opacity = "";
-    if (!state.wasCollapsed && wrapper.isConnected) {
-      // Re-expand with the standard animation; the persisted state still
-      // says expanded, so this only restores the pre-drag visual.
-      toggleCategoryCollapseAnimated(doc, wrapper);
-    }
-  }, SOURCE_FADE_MS);
-  if (t !== undefined) state.timeouts.push(t);
+  cancelCategoryCollapseAnimation(wrapper, { reset: true });
+  wrapper.classList.remove("vt-catdrag-source");
+  wrapper.classList.toggle("collapsed", state.wasCollapsed);
+  wrapper.style.removeProperty("transition");
+  wrapper.style.removeProperty("height");
+  wrapper.style.removeProperty("min-height");
+  wrapper.style.removeProperty("margin-top");
+  wrapper.style.removeProperty("margin-bottom");
+  wrapper.style.removeProperty("opacity");
+  wrapper.style.removeProperty("overflow");
+  wrapper.style.removeProperty("pointer-events");
 }
 
 /**
@@ -208,6 +291,7 @@ export function endCategoryDragSourceStateOnly(doc: Document): void {
   if (!state) return;
   cancelStateRaf(doc, state);
   clearStateTimeouts(doc, state);
+  clearSourceFoldGlide(state.wrapper);
   if ((doc as any)[STATE_KEY] === state) {
     delete (doc as any)[STATE_KEY];
   }

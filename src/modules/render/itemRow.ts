@@ -62,6 +62,7 @@ import {
   clearItemDropIndicator,
 } from "../drag/dropZoneIndicator";
 import { closeTabsAnimated, showItemContextMenu } from "./contextMenu";
+import { hideCard } from "../ui/hoverCardShell";
 import { dispatchVtEvent } from "../core/events";
 import { markRenderDeferred, takeDeferredRender } from "./dragRenderGate";
 import { createEl } from "./dom";
@@ -426,7 +427,7 @@ export function createItemElement(
       if (!sidebar?.contains(e.relatedTarget as Node)) {
         if (!isDropRenderPending(doc)) {
           clearAllItemDropIndicators(doc);
-          clearDropPreview(doc);
+          clearDropPreview(doc, true);
         }
       }
     });
@@ -565,16 +566,10 @@ export function createItemElement(
     } else {
       collapseSource();
     }
-    // Hide hover card when dragging
-    const hoverCard = doc.getElementById(
-      "vertical-tabs-hover-card",
-    ) as HTMLElement | null;
-    if (hoverCard) {
-      hoverCard.style.opacity = "0";
-      setTimeout(() => {
-        if (hoverCard.style.opacity === "0") hoverCard.style.display = "none";
-      }, 200);
-    }
+    // Fade the hover card out when dragging (shared transition-aware shell
+    // helper restores `transition` if disabled and removes display:none only
+    // after the 0.12s opacity fade has finished).
+    hideCard(doc, null, 0);
     const dataTransfer = event.dataTransfer;
     if (dataTransfer) {
       dataTransfer.setData("text/plain", draggedId);

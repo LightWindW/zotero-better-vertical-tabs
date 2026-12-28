@@ -267,22 +267,40 @@ function handleSidebarDragOver(doc: Document, e: DragEvent): void {
     return;
   }
   const internal = isInternalVtDrag(e.dataTransfer);
+  const draggedTabId = internal ? getDraggedTabId(doc) : null;
   // Category reorder drags never trigger the zone.
-  if (internal && !getDraggedTabId(doc)) return;
+  if (internal && !draggedTabId) return;
 
   const state = peekState(doc);
   if (!state) return;
 
-  if (isNewCategoryZonePointer(doc, e.clientY)) {
-    // The region claims the drop visuals: remove whatever the per-wrapper or
-    // mainPaneDrop handlers just applied this tick (they run before us), so
-    // the dashed zone is the only affordance shown. Shifted rows slide back
-    // via their transform transition; the indicators fade via opacity.
+  const inNewCategoryRegion = isNewCategoryZonePointer(doc, e.clientY);
+  // For internal tab drags this sidebar listener runs AFTER the row / items /
+  // wrapper / drop-zone dragover handlers, all of which preventDefault() on a
+  // valid drop target. Outside them (library-tabs strip, non-target gaps,
+  // sidebar background) there is no insertion line in the sidebar, so the
+  // previewed blank placeholder must ease-out back to natural height (the
+  // extra placeholder delta shrinks to 0) instead of staying pinned or
+  // vanishing mid-transition.
+  const nonDroppableInternal =
+    !inNewCategoryRegion &&
+    !!draggedTabId &&
+    (isLibrarySectionPointer(doc, e.clientY) || !e.defaultPrevented);
+
+  if (inNewCategoryRegion || nonDroppableInternal) {
+    // The region claims the drop visuals: remove whatever the per-wrapper
+    // handlers applied. Rows slide back via `vt-preview-unshift-ease` and the
+    // container height releases via `clearCategoryPreview(doc, true)`'s
+    // 0.25s ease-out transition (which also lets any other already-releasing
+    // container finish its animation undisturbed).
     clearAllDropVisuals(doc);
     clearAllItemDropIndicators(doc);
     clearItemShiftPreview(doc);
-    if (!state.visible) {
-      showZone(doc, state);
+    clearCategoryPreview(doc, true);
+    if (inNewCategoryRegion) {
+      if (!state.visible) showZone(doc, state);
+    } else if (state.visible) {
+      hideZone(doc, state);
     }
   } else if (state.visible) {
     hideZone(doc, state);

@@ -22,6 +22,7 @@ import {
 import {
   captureFloatReleaseLineSnapshot,
   finishFloatDrag,
+  setCategoryFloatDropInsertBefore,
   startFloatDrag,
 } from "../drag/floatDragCard";
 import { isInternalVtDrag, VT_DRAG_MIME_TYPE } from "../drag/dropTarget";
@@ -31,10 +32,12 @@ import {
 } from "../drag/categoryDropAction";
 import {
   applyCategoryGapPreview,
-  clearCategoryGapPreview,
   getCategoryGapInsertBefore,
 } from "../drag/categoryGapPreview";
-import { markCategoryRelease } from "../drag/categoryRelease";
+import {
+  clearCategoryRelease,
+  markCategoryRelease,
+} from "../drag/categoryRelease";
 import { applyCategoryPreview } from "../drag/categoryPreview";
 import {
   computeDropZoneInsertIndex,
@@ -108,6 +111,9 @@ export function dispatchCategoryReorderAtGap(
       draggedIdx === orderedIds.length - 1);
   if (isNoOp) return false;
 
+  // Record the exact insertBefore target for the synchronous landing-slot
+  // placement in finishFloatDrag (covers fallbackInsertBefore too).
+  setCategoryFloatDropInsertBefore(doc, insertBeforeId);
   const src = getCategoryDragSource(doc);
   markCategoryDragDropped(doc);
   if (src) {
@@ -191,9 +197,9 @@ export function createCategoryElement(
     // Use the ORIGINAL category header element itself as the rounded floating
     // card (colored with this category's color, transparent native ghost).
     startFloatDrag(doc, header, e, "category");
-    // Smoothly collapse/fade the source wrapper in the list so the old slot
-    // closes up and the baseline 36px gap preview stays unchanged. Persisted
-    // collapsed state is untouched.
+    // Pin the source wrapper to a 0-flow-footprint box and open the origin
+    // blank placeholder + insertion line synchronously on frame 1 (same origin
+    // behavior as item drags). Persisted collapsed state is untouched.
     startCategoryDragSource(doc, liveWrapper, liveCatId);
     // Freeze the row DOM while the category reorder drag is active (same
     // rationale as the item drag: a rebuild kills the drag previews).
@@ -205,16 +211,22 @@ export function createCategoryElement(
     // (drop) and hands off the SAME header node back into its wrapper.
     const dropped = isCategoryDragDropped(doc);
     endCategoryDragSourceStateOnly(doc);
-    // Snapshot the gap bar before cancel clears it so it can contract from
-    // both ends toward its center during the return flight.
+    // Snapshot the gap bar so it can contract from both ends toward its
+    // center during the flight. finishFloatDrag synchronously pins a
+    // one-header-tall blank placeholder at the target slot (land) or the
+    // original slot (cancel) and holds all sidebar re-renders until the
+    // header has flown onto that stationary slot and handed off.
     captureFloatReleaseLineSnapshot(doc);
-    // Clear the gap shift before computing cancel flight targets so positions
-    // are already natural (drop keeps the gap until the fresh render replaces it).
-    if (!dropped) clearCategoryGapPreview(doc, false);
-    finishFloatDrag(doc, dropped ? "land" : "cancel", () =>
-      flushDeferredRender(doc),
-    );
-    if (dropped) flushDeferredRender(doc);
+    finishFloatDrag(doc, dropped ? "land" : "cancel", () => {
+      // Drop any unconsumed release mark before replaying renders: the header
+      // has already landed in place, a late render must not replay fade/expand.
+      clearCategoryRelease(doc);
+      flushDeferredRender(doc);
+    });
+    // Deliberately NO immediate flushDeferredRender on drop here (unlike item
+    // land which keeps the transform gap): for category we already pinned the
+    // exact DOM slot and hold renders until the header arrives on it, so
+    // flushing mid-flight would rebuild innerHTML and destroy the slot.
   });
 
   wrapper.addEventListener("dragover", (e: DragEvent) => {
@@ -433,7 +445,7 @@ export function createCategoryElement(
       // container, instead of clearing it instantly and causing a height jump.
       const sidebar = doc.getElementById(SIDEBAR_ID);
       if (!sidebar?.contains(related) && !isDropRenderPending(doc)) {
-        clearDropPreview(doc);
+        clearDropPreview(doc, true);
       }
     }
   };

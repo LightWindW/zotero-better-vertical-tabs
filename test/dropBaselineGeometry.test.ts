@@ -9,7 +9,11 @@ import {
   setItemDropIndicator,
   setTopGapIndicator,
 } from "../src/modules/drag/dropZoneIndicator";
-import { invalidateRowHeightCache } from "../src/modules/drag/dragRowMetrics";
+import {
+  getContainerPreviewDelta,
+  getPlaceholderHeight,
+  invalidateRowHeightCache,
+} from "../src/modules/drag/dragRowMetrics";
 import {
   setDragSourceCategoryId,
   setDraggedRowHeight,
@@ -78,8 +82,21 @@ function fakeContainer(cls: string, rows: any[], paddingTop = "2px"): any {
     dataset: { categoryId: "cat-1" },
     querySelectorAll: (sel: string) =>
       sel === ":scope > .vertical-tabs-item" ? rows.slice() : [],
-    querySelector: (sel: string) =>
-      sel.includes("vt-drag-source-collapsed") ? null : (rows[0] ?? null),
+    querySelector: (sel: string) => {
+      if (
+        sel.includes("vt-drag-source-collapsed") ||
+        sel.includes("vt-multi-source-collapse")
+      ) {
+        return (
+          rows.find(
+            (r) =>
+              r.classList.contains("vt-drag-source-collapsed") ||
+              r.classList.contains("vt-multi-source-collapse"),
+          ) ?? null
+        );
+      }
+      return rows[0] ?? null;
+    },
     getBoundingClientRect: () => ({ height: 0 }),
     __rows: rows,
   };
@@ -157,6 +174,55 @@ describe("drop preview baseline geometry (gap height + line position)", function
 
     clearItemShiftPreview(doc);
     assert.isFalse(rows[2].classList.contains("vt-drop-preview-shift"));
+  });
+
+  it("same-container collapsed proxy reserves rowHeight + collapsed margin gap (no 4px upward drift)", function () {
+    const rows = [fakeRow("a", 47), fakeRow("b", 47), fakeRow("c", 47)];
+    const proxy = fakeRow("a", 0);
+    proxy.classList.add("vt-drag-source-collapsed");
+    proxy.setAttribute = () => {};
+    proxy.hasAttribute = (k: string) => k === "data-vt-source-proxy";
+    // Proxy occupies no layout height; include it in container DOM children.
+    const domChildren = [rows[0], proxy, rows[1], rows[2]];
+    domChildren.forEach((r, i) => {
+      r.nextElementSibling = domChildren[i + 1] ?? null;
+    });
+    const items = fakeContainer("vertical-tabs-items", domChildren);
+    (items as any).querySelector = (sel: string) =>
+      sel.includes("vt-drag-source-collapsed") ? proxy : (rows[0] ?? null);
+    const doc = fakeDoc(items);
+    setDraggedTabId(doc, "a");
+    setDraggedRowHeight(doc, 47);
+    setDragSourceCategoryId(doc, "cat-1"); // SAME container as items
+
+    invalidateRowHeightCache();
+    const placeholder = getPlaceholderHeight(doc, items);
+    assert.equal(placeholder, 51); // 47 + 4px collapsed margin gap
+
+    // Once proxy is collapsed in DOM, container preview adds exactly that back.
+    assert.equal(getContainerPreviewDelta(doc, items), 51);
+
+    const height = applyDropPreview(doc, {
+      type: "item",
+      container: items,
+      targetRow: rows[1],
+      before: true,
+      draggedTabId: "a",
+    });
+    assert.equal(height, 51);
+    assert.equal(rows[1].style.getPropertyValue("--vt-drop-shift-y"), "51px");
+  });
+
+  it("same-container before source collapse adds zero container delta", function () {
+    const rows = [fakeRow("a", 47), fakeRow("b", 47)];
+    const items = fakeContainer("vertical-tabs-items", rows);
+    const doc = fakeDoc(items);
+    setDraggedTabId(doc, "a");
+    setDraggedRowHeight(doc, 47);
+    setDragSourceCategoryId(doc, "cat-1");
+    invalidateRowHeightCache();
+    // No collapsed proxy in DOM yet -> container height must not grow early.
+    assert.equal(getContainerPreviewDelta(doc, items), 0);
   });
 
   it("append-after-last shifts no rows and reports the exact placeholder height", function () {
