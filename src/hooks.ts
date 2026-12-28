@@ -5,6 +5,12 @@ import { createZToolkit } from "./utils/ztoolkit";
 import { destroyVerticalTabs, initVerticalTabs } from "./modules/core";
 import { migrateLegacyPluginPrefs } from "./modules/core/prefMigration";
 import { restorePaneAfterReload } from "./modules/update/keepPane";
+import { captureStartupSessionSnapshot } from "./modules/track/windowSessionOrder";
+import { getWindowLayoutSnapshot } from "./modules/track/categoryManager";
+import {
+  recordClosedWindowOnUnload,
+  restoreClosedWindowsAtStartup,
+} from "./modules/track/closedWindowRestore";
 import {
   flushSyncBeforeClose,
   registerSyncShutdown,
@@ -51,11 +57,17 @@ async function onStartup() {
     Zotero.getMainWindows().map((win) => onMainWindowLoad(win)),
   );
 
+  // Reopen windows that the user closed manually (×) before quitting Zotero,
+  // after Zotero's native session restore of open windows has settled.
+  restoreClosedWindowsAtStartup();
+
   addon.data.initialized = true;
 }
 
 async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   addon.data.ztoolkit = createZToolkit();
+  // Snapshot session restore list synchronously before async restore/save runs.
+  captureStartupSessionSnapshot();
 
   // Use setTimeout to defer VT init — gives Zotero DOM time to settle
   // and prevents any VT errors from blocking the rest of window load
@@ -71,7 +83,20 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
-  await flushSyncBeforeClose();
+  // Capture synchronously BEFORE the first await: Zotero's destroy() calls
+  // notifyMainWindowUnload(window) right before Zotero_Tabs.closeAll(), and
+  // bootstrap's async hook notification does not wait for our Promise before
+  // continuing to closeAll().
+  let closedWindowSave = Promise.resolve();
+  try {
+    closedWindowSave = recordClosedWindowOnUnload(
+      win,
+      getWindowLayoutSnapshot(win.document),
+    );
+  } catch {
+    closedWindowSave = Promise.resolve();
+  }
+  await Promise.allSettled([closedWindowSave, flushSyncBeforeClose()]);
   destroyVerticalTabs(win);
   ztoolkit.unregisterAll();
   addon.data.dialog?.window?.close();

@@ -26,6 +26,13 @@ import {
   VerticalTabsData,
   restoreCategoryTabIdsAndOrder,
 } from "./dataStore";
+import {
+  getWindowSessionRestoreIndex,
+  getWindowRestoredLayoutData,
+  getWindowRestoredSourceRecordID,
+  isDocDissolving,
+  setDocClaimedRecordID,
+} from "./windowSessionOrder";
 import { dispatchVtEvent } from "../core/events";
 import {
   getContextMenuColors,
@@ -143,8 +150,18 @@ function withLiveReadTimes(data: VerticalTabsData): VerticalTabsData {
 }
 
 function writeDataForDoc(doc: Document, data: VerticalTabsData): Promise<void> {
+  if (isDocDissolving(doc)) return Promise.resolve();
   const windowID = getWindowIDForDoc(doc);
-  return windowID ? saveWindowData(windowID, data) : saveData(data);
+  if (!windowID) return saveData(data);
+  const sourceRecordWindowID = _claimedRecordIDsByDoc.get(doc);
+  if (sourceRecordWindowID && sourceRecordWindowID !== windowID) {
+    // Keep claim ownership attached to this window's new runtime windowID.
+    _claimedRecordIDs.delete(sourceRecordWindowID);
+    _claimedRecordIDs.add(windowID);
+    _claimedRecordIDsByDoc.set(doc, windowID);
+    setDocClaimedRecordID(doc, windowID);
+  }
+  return saveWindowData(windowID, data, undefined, sourceRecordWindowID);
 }
 
 function claimWindowRecord(doc: Document, record: PersistedWindowRecord): void {
@@ -152,14 +169,36 @@ function claimWindowRecord(doc: Document, record: PersistedWindowRecord): void {
   if (prev) _claimedRecordIDs.delete(prev);
   _claimedRecordIDs.add(record.windowID);
   _claimedRecordIDsByDoc.set(doc, record.windowID);
+  setDocClaimedRecordID(doc, record.windowID);
+}
+
+function computeRecordItemOverlap(
+  data: VerticalTabsData,
+  liveItemIds: Set<number>,
+): number {
+  const recordItemIds = new Set<number>(data.uncategorizedItemIds);
+  for (const cat of data.categories) {
+    for (const id of cat.itemIds) recordItemIds.add(id);
+  }
+  let score = 0;
+  for (const id of recordItemIds) {
+    if (id && liveItemIds.has(id)) score++;
+  }
+  return score;
 }
 
 /**
  * Pick the persisted layout belonging to THIS window:
  * 1. Exact `windowID` match (same-session re-init / plugin reload).
- * 2. Highest itemId overlap with this window's open tabs (Zotero restart
- *    assigns fresh windowIDs and fresh tabIDs, but restores the same items).
- * 3. Legacy single-layout file -> primary window only; brand-new windows
+ * 2. Exact session restore slot (`sessionIndex`): Zotero restores window slots
+ *    one by one in `session.json` order; `getWindowSessionRestoreIndex` resolves
+ *    this window's slot via its `sessionState` reference in `win.arguments`
+ *    (slot 0 for the first window). Works even when every window opens the exact
+ *    same items with different groupings. Async init order between windows does
+ *    not matter because each window resolves its own fixed slot index.
+ * 3. Fallback for records saved before `sessionIndex` existed: highest itemId
+ *    overlap with this window's open tabs.
+ * 4. Legacy single-layout file -> primary window only; brand-new windows
  *    start with an empty category list instead of cloning another window.
  */
 async function loadInitialDataForDoc(doc: Document): Promise<VerticalTabsData> {
@@ -169,6 +208,7 @@ async function loadInitialDataForDoc(doc: Document): Promise<VerticalTabsData> {
     _claimedRecordIDs.delete(prevClaim);
     _claimedRecordIDsByDoc.delete(doc);
   }
+  setDocClaimedRecordID(doc, undefined);
 
   const available = windows.filter((r) => !_claimedRecordIDs.has(r.windowID));
   const windowID = getWindowIDForDoc(doc);
@@ -180,18 +220,58 @@ async function loadInitialDataForDoc(doc: Document): Promise<VerticalTabsData> {
     return exact.data;
   }
 
+  const win = getWinForDoc(doc);
+
+  // Reopened manually closed window: use the exact sidebar layout captured at
+  // close time. Rebind its prior persisted record in place when still present.
+  const restoredLayout = win ? getWindowRestoredLayoutData(win) : undefined;
+  if (win && restoredLayout && typeof restoredLayout === "object") {
+    const sourceID = getWindowRestoredSourceRecordID(win);
+    const sourceRecord = sourceID
+      ? available.find((r) => r.windowID === sourceID)
+      : undefined;
+    if (sourceRecord) claimWindowRecord(doc, sourceRecord);
+    return JSON.parse(JSON.stringify(restoredLayout));
+  }
+
+  const restoreSlot = win ? getWindowSessionRestoreIndex(win) : undefined;
+  if (typeof restoreSlot === "number") {
+    const slotCandidates = available.filter(
+      (r) => r.sessionIndex === restoreSlot,
+    );
+    if (slotCandidates.length === 1) {
+      claimWindowRecord(doc, slotCandidates[0]);
+      return slotCandidates[0].data;
+    }
+    if (slotCandidates.length > 1) {
+      // Disambiguate stale historical records sharing the same slot index:
+      // prefer the layout matching this window's open items; break ties in
+      // favor of the most recently appended record.
+      const liveIds = new Set(getOpenedPDFs(doc).map((p) => p.itemId));
+      let chosen = slotCandidates[slotCandidates.length - 1];
+      let bestScore = computeRecordItemOverlap(chosen.data, liveIds);
+      for (let i = slotCandidates.length - 2; i >= 0; i--) {
+        const score = computeRecordItemOverlap(slotCandidates[i].data, liveIds);
+        if (score > bestScore) {
+          bestScore = score;
+          chosen = slotCandidates[i];
+        }
+      }
+      claimWindowRecord(doc, chosen);
+      return chosen.data;
+    }
+  }
+
   const liveItemIds = new Set(getOpenedPDFs(doc).map((p) => p.itemId));
   let best: PersistedWindowRecord | undefined;
   let bestScore = 0;
   for (const record of available) {
-    const recordItemIds = new Set<number>(record.data.uncategorizedItemIds);
-    for (const cat of record.data.categories) {
-      for (const id of cat.itemIds) recordItemIds.add(id);
+    if (typeof record.sessionIndex === "number") {
+      // Slot-tagged records belong to their sessionIndex window; don't let a
+      // manually opened new window steal them via overlap alone.
+      continue;
     }
-    let score = 0;
-    for (const id of recordItemIds) {
-      if (id && liveItemIds.has(id)) score++;
-    }
+    const score = computeRecordItemOverlap(record.data, liveItemIds);
     if (score > bestScore) {
       bestScore = score;
       best = record;
@@ -239,6 +319,7 @@ function dispatchDataChanged(doc: Document): void {
 }
 
 async function persist(doc: Document): Promise<void> {
+  if (isDocDissolving(doc)) return;
   const current = _dataByDoc.get(doc);
   if (!current) return;
   const next = withLiveReadTimes(current);
@@ -1239,10 +1320,18 @@ export function destroyCategoryManager(doc: Document): void {
   const claimed = _claimedRecordIDsByDoc.get(doc);
   if (claimed) _claimedRecordIDs.delete(claimed);
   _claimedRecordIDsByDoc.delete(doc);
+  setDocClaimedRecordID(doc, undefined);
 }
 
 export function getData(doc?: Document): VerticalTabsData {
   return getDataForDoc(doc);
+}
+
+/** Exact layout for THIS doc only (no fallback to another window's data). */
+export function getWindowLayoutSnapshot(
+  doc: Document,
+): VerticalTabsData | undefined {
+  return _dataByDoc.get(doc);
 }
 
 export async function applySyncedData(

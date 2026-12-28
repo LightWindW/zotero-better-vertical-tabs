@@ -1,4 +1,5 @@
 import { config } from "../../../package.json";
+import { getCurrentSessionOrderIndex } from "./windowSessionOrder";
 
 const DATA_VERSION = 3;
 const DATA_FILE_NAME = `BVT-vertical-tabs.json`;
@@ -40,11 +41,32 @@ export interface VerticalTabsData {
  */
 export interface PersistedWindowRecord {
   windowID: string;
+  /**
+   * 0-based position of this window in Zotero's session restore order (panes
+   * sorted by `lastActivated` ascending — the exact order of `session.json`
+   * `_state.windows`). Lets a restart pair windows 1:1 by restore order instead
+   * of guessing by item overlap.
+   */
+  sessionIndex?: number;
   data: VerticalTabsData;
+}
+
+export interface ClosedWindowEntry {
+  id: string;
+  closedAt: number;
+  /** OS PID of the Zotero process in which this window was closed. */
+  processID?: number;
+  /** Runtime windowID whose layout record belongs to this window. */
+  recordWindowID?: string;
+  /** ZoteroPane.getState() snapshot used with Zotero.openMainWindow(). */
+  sessionState: Record<string, any>;
+  /** Sidebar layout snapshot (categories/order/colors) at close time. */
+  layoutData?: VerticalTabsData;
 }
 
 export interface PersistedVerticalTabsData extends VerticalTabsData {
   windows?: PersistedWindowRecord[];
+  closedWindows?: ClosedWindowEntry[];
 }
 
 function getDataFilePath(): string {
@@ -204,10 +226,40 @@ async function readData(): Promise<PersistedVerticalTabsData> {
           )
           .map((entry: any) => ({
             windowID: entry.windowID,
+            ...(typeof entry.sessionIndex === "number"
+              ? { sessionIndex: entry.sessionIndex }
+              : {}),
             data: migrateDataObject(entry.data),
           }))
       : [];
-    return { ...base, windows };
+    const closedWindows: ClosedWindowEntry[] = Array.isArray(
+      parsed.closedWindows,
+    )
+      ? parsed.closedWindows
+          .filter(
+            (entry: any) =>
+              entry &&
+              typeof entry.id === "string" &&
+              entry.sessionState &&
+              typeof entry.sessionState === "object" &&
+              Array.isArray(entry.sessionState.tabs),
+          )
+          .map((entry: any) => ({
+            id: entry.id,
+            closedAt: typeof entry.closedAt === "number" ? entry.closedAt : 0,
+            ...(typeof entry.processID === "number"
+              ? { processID: entry.processID }
+              : {}),
+            ...(typeof entry.recordWindowID === "string" && entry.recordWindowID
+              ? { recordWindowID: entry.recordWindowID }
+              : {}),
+            sessionState: entry.sessionState,
+            ...(entry.layoutData && typeof entry.layoutData === "object"
+              ? { layoutData: migrateDataObject(entry.layoutData) }
+              : {}),
+          }))
+      : [];
+    return { ...base, windows, closedWindows };
   } catch (error) {
     ztoolkit.log("Failed to load vertical tabs data:", error);
     return createDefaultData();
@@ -236,13 +288,41 @@ export async function loadPersistedWindows(): Promise<{
 export function saveWindowData(
   windowID: string,
   data: VerticalTabsData,
+  sessionIndex?: number,
+  sourceRecordWindowID?: string,
 ): Promise<void> {
   return enqueueDataWrite(async () => {
     const current = await readData();
-    const records = [...(current.windows ?? [])];
+    let records = [...(current.windows ?? [])];
     const idx = records.findIndex((r) => r.windowID === windowID);
-    if (idx >= 0) records[idx] = { windowID, data };
-    else records.push({ windowID, data });
+    const sourceIdx = sourceRecordWindowID
+      ? records.findIndex((r) => r.windowID === sourceRecordWindowID)
+      : -1;
+    const priorRecord =
+      idx >= 0 ? records[idx] : sourceIdx >= 0 ? records[sourceIdx] : undefined;
+    const resolvedSessionIndex =
+      sessionIndex ??
+      priorRecord?.sessionIndex ??
+      findCurrentSessionOrderByWindowID(windowID);
+    const nextRecord: PersistedWindowRecord = {
+      windowID,
+      ...(typeof resolvedSessionIndex === "number"
+        ? { sessionIndex: resolvedSessionIndex }
+        : {}),
+      data,
+    };
+    if (sourceIdx >= 0 && sourceIdx !== idx) {
+      // Window restarted with a fresh Zotero windowID: rebind its claimed
+      // persisted record in place instead of appending a duplicate per restart.
+      records[sourceIdx] = nextRecord;
+      if (idx >= 0) {
+        records = records.filter((_, i) => i !== idx);
+      }
+    } else if (idx >= 0) {
+      records[idx] = nextRecord;
+    } else {
+      records.push(nextRecord);
+    }
     // Keep a bounded history so closed-window records do not grow forever,
     // without pruning other live windows' not-yet-reloaded records mid-session.
     const capped = records.slice(-20);
@@ -254,7 +334,7 @@ export function saveWindowData(
     const isPrimary = !windowID || !primaryWindowID || primaryWindowID === windowID;
 
     const next: PersistedVerticalTabsData = isPrimary
-      ? { ...data, windows: capped }
+      ? { ...current, ...data, windows: capped }
       : {
           ...current,
           lastReadTimes: {
@@ -272,6 +352,153 @@ export function saveWindowData(
           windows: capped,
         };
     await writeData(next);
+  });
+}
+
+/** Record a manually closed window for restoration at the next Zotero start. */
+export function appendClosedWindowRecord(
+  entry: ClosedWindowEntry,
+): Promise<void> {
+  return enqueueDataWrite(async () => {
+    const current = await readData();
+    const list = (current.closedWindows ?? []).filter(
+      (e) =>
+        e.id !== entry.id &&
+        !(
+          entry.recordWindowID &&
+          e.recordWindowID &&
+          e.recordWindowID === entry.recordWindowID
+        ),
+    );
+    list.push(entry);
+    const capped = list.slice(-20);
+    await writeData({ ...current, closedWindows: capped });
+  });
+}
+
+/**
+ * Atomically remove and return the closed-window entries matching `include`,
+ * keeping any other entries in the file.
+ */
+export function takeClosedWindowRecords(
+  include: (entry: ClosedWindowEntry) => boolean,
+): Promise<ClosedWindowEntry[]> {
+  return enqueueDataWrite(async () => {
+    const current = await readData();
+    const all = current.closedWindows ?? [];
+    const taken = all.filter(include);
+    const remaining = all.filter((e) => !include(e));
+    await writeData({ ...current, closedWindows: remaining });
+    return taken;
+  });
+}
+
+/**
+ * Permanently remove a window's persisted layout records and any pending
+ * closed-window restore entries referencing it ("解散本窗口").
+ */
+function sessionTabKeyMultiset(tabs: any[] | undefined): string[] {
+  if (!Array.isArray(tabs)) return [];
+  return tabs
+    .map((t: any) => {
+      const type = String(t?.type ?? "").replace(/-unloaded$/, "");
+      return `${type}:${t?.data?.itemID ?? 0}`;
+    })
+    .sort();
+}
+
+export function deleteWindowLayoutRecords(
+  recordIDs: string[],
+  matchSessionState?: { tabs?: any[] },
+): Promise<void> {
+  const ids = new Set(recordIDs.filter(Boolean));
+  const matchTabs = matchSessionState
+    ? sessionTabKeyMultiset(matchSessionState.tabs)
+    : null;
+  const matchNonLibrary = matchSessionState?.tabs?.some(
+    (t: any) => (t?.data?.itemID ?? 0) > 0,
+  );
+  if (ids.size === 0 && !matchTabs?.length) return Promise.resolve();
+  return enqueueDataWrite(async () => {
+    const current = await readData();
+    const windows = (current.windows ?? []).filter(
+      (r) => !ids.has(r.windowID),
+    );
+    const closedWindows = (current.closedWindows ?? []).filter((e) => {
+      if (e.recordWindowID && ids.has(e.recordWindowID)) return false;
+      if (matchTabs?.length && matchNonLibrary) {
+        const candidate = sessionTabKeyMultiset(e.sessionState?.tabs);
+        if (
+          candidate.length === matchTabs.length &&
+          candidate.every((k, i) => k === matchTabs[i])
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+    await writeData({ ...current, windows, closedWindows });
+  });
+}
+
+function findCurrentSessionOrderByWindowID(
+  windowID: string,
+): number | undefined {
+  try {
+    for (const w of Zotero.getMainWindows() as Window[]) {
+      const wid = (w as any)?.Zotero_Tabs?.windowID;
+      if (wid === windowID) return getCurrentSessionOrderIndex(w);
+    }
+  } catch {
+    // Ignore windows not yet fully constructed.
+  }
+  return undefined;
+}
+
+let _sessionOrderSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function scheduleSessionOrderSync(delayMs = 300): void {
+  if (_sessionOrderSyncTimer) clearTimeout(_sessionOrderSyncTimer);
+  _sessionOrderSyncTimer = setTimeout(() => {
+    _sessionOrderSyncTimer = null;
+    void syncWindowSessionOrder().catch(() => {});
+  }, delayMs);
+}
+
+/**
+ * Refresh `sessionIndex` on records belonging to currently open windows so the
+ * saved order tracks `lastActivated` changes (user focusing a different window)
+ * even when no category content changed. Historical records of closed windows
+ * are left untouched.
+ */
+export function syncWindowSessionOrder(): Promise<void> {
+  return enqueueDataWrite(async () => {
+    const current = await readData();
+    const records = current.windows ?? [];
+    if (records.length === 0) return;
+
+    const orderByWindowID = new Map<string, number>();
+    try {
+      for (const w of Zotero.getMainWindows() as Window[]) {
+        const wid = (w as any)?.Zotero_Tabs?.windowID;
+        const orderIdx = getCurrentSessionOrderIndex(w);
+        if (typeof wid === "string" && wid && typeof orderIdx === "number") {
+          orderByWindowID.set(wid, orderIdx);
+        }
+      }
+    } catch {
+      return;
+    }
+
+    let changed = false;
+    const nextRecords = records.map((r) => {
+      const nextOrder = orderByWindowID.get(r.windowID);
+      if (nextOrder === undefined || r.sessionIndex === nextOrder) return r;
+      changed = true;
+      return { ...r, sessionIndex: nextOrder };
+    });
+    if (!changed) return;
+    await writeData({ ...current, windows: nextRecords });
   });
 }
 

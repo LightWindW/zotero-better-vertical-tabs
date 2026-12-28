@@ -19,6 +19,7 @@ pref("verticalTabs.tabHeight", "loose");
 pref("verticalTabs.subtitleFields", "lastRead,firstAuthorLastName,journalShort");
 pref("verticalTabs.enableBlur", false);
 pref("verticalTabs.nativeTabBarHidden", true);
+pref("verticalTabs.restoreClosedWindows", true);
 pref("verticalTabs.autoExpand", true);
 pref("verticalTabs.autoExpandEmbedded", false);
 pref("verticalTabs.applyExpandCollapseAnimation", true);

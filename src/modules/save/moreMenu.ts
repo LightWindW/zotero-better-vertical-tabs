@@ -11,8 +11,13 @@ import {
   starIcon,
   svgElement,
   upArrowIcon,
+  xIcon,
   yesIcon,
 } from "../ui/iconSvgs";
+import {
+  countLiveMainWindows,
+  promptDissolveMainWindow,
+} from "../track/closedWindowRestore";
 import {
   animatePopupClose,
   animatePopupOpen,
@@ -51,6 +56,7 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
   const featuresBadgeColor = dark ? "#6fbf8f" : "#2e7d4f";
   const hasUpdate = getCachedStatus().state === "outdated";
   const unreadFeatures = getUnreadFeatureVersions();
+  const canDissolveWindow = countLiveMainWindows() > 1;
 
   const menu = doc.createElementNS(
     "http://www.w3.org/1999/xhtml",
@@ -74,6 +80,8 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
     label: string;
     action: () => void;
     divider?: boolean;
+    disabled?: boolean;
+    tooltip?: string;
     badge?: { icon: string; label: string; kind: "update" | "features" };
   }[] = [
     {
@@ -85,6 +93,17 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
       icon: importIcon(iconColor),
       label: getString("vertical-tabs-import-category"),
       action: () => dispatchVtEvent(doc, "vertical-tabs:show-import-dialog"),
+    },
+    {
+      icon: xIcon(iconColor),
+      label: getString("vertical-tabs-dissolve-window"),
+      disabled: !canDissolveWindow,
+      ...(canDissolveWindow
+        ? {}
+        : { tooltip: getString("vertical-tabs-dissolve-window-disabled-hint") }),
+      action: () => {
+        void promptDissolveMainWindow(doc);
+      },
     },
     {
       divider: true,
@@ -153,6 +172,45 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
     },
   ];
 
+  let tooltipEl: HTMLElement | null = null;
+  const removeTooltip = () => {
+    tooltipEl?.remove();
+    tooltipEl = null;
+  };
+  const showTooltip = (text: string, anchor: HTMLElement) => {
+    removeTooltip();
+    const tip = doc.createElementNS(
+      "http://www.w3.org/1999/xhtml",
+      "div",
+    ) as HTMLElement;
+    tip.textContent = text;
+    tip.style.cssText = `
+      position: fixed;
+      left: 0;
+      top: 0;
+      z-index: 100001;
+      pointer-events: none;
+      padding: 5px 9px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-family: message-box;
+      white-space: nowrap;
+      background: ${dark ? "#3a3a3a" : "#2f2f2f"};
+      color: #f5f5f5;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+    `;
+    const r = anchor.getBoundingClientRect();
+    doc.documentElement?.appendChild(tip);
+    const tipRect = tip.getBoundingClientRect();
+    const viewportWidth = doc.defaultView?.innerWidth ?? 1024;
+    const maxLeft = Math.max(8, viewportWidth - tipRect.width - 8);
+    const left = Math.min(maxLeft, r.right + 10);
+    const top = Math.max(8, r.top + r.height / 2 - tipRect.height / 2);
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+    tooltipEl = tip;
+  };
+
   for (const item of items) {
     if (item.divider) {
       const divider = doc.createElementNS(
@@ -184,11 +242,21 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
       cursor: default;
       white-space: nowrap;
       font-family: message-box;
+      ${item.disabled ? "opacity: 0.45;" : ""}
     `;
+    if (item.disabled) row.setAttribute("aria-disabled", "true");
     row.addEventListener("mouseenter", () => {
+      if (item.disabled) {
+        if (item.tooltip) showTooltip(item.tooltip, row);
+        return;
+      }
       row.style.background = mc.hoverBg;
     });
     row.addEventListener("mouseleave", () => {
+      if (item.disabled) {
+        removeTooltip();
+        return;
+      }
       row.style.background = "";
     });
 
@@ -233,6 +301,8 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
     }
 
     row.addEventListener("click", () => {
+      if (item.disabled) return;
+      removeTooltip();
       closeMoreMenu(true);
       item.action();
     });
@@ -279,6 +349,7 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
   const sidebar = doc.getElementById(SIDEBAR_ID);
 
   const closeMoreMenu = (animate: boolean): void => {
+    removeTooltip();
     anchorEl.classList.remove(MORE_MENU_ANCHOR_OPEN_CLASS);
     if (!menu.isConnected) return;
     doc.removeEventListener("vertical-tabs:close-more-menu", closeByRequest);

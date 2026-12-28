@@ -12,6 +12,7 @@ import {
   markPendingSyncTabOrder,
 } from "./orderSyncControl";
 import { saveLastReadTimes, type VerticalTabsData } from "./dataStore";
+import { scheduleZoteroSessionSave } from "./windowSessionOrder";
 import type { ItemTabEntry } from "./dataStore";
 import {
   clearItemInfoCache,
@@ -895,6 +896,16 @@ export function startTracking(target?: Document | Window): void {
           extraData?: Record<string, any>,
         ) => {
           if (type !== "tab") return;
+          if (
+            event === "add" ||
+            event === "open" ||
+            event === "select" ||
+            event === "close"
+          ) {
+            // Flush Zotero's session.json well before the 5-minute default
+            // debounce so dev-runner force-kill restarts keep all open windows.
+            scheduleZoteroSessionSave();
+          }
           if (event === "add" || event === "open") {
             for (const id of ids) {
               const tabId = String(id);

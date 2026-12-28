@@ -54,6 +54,14 @@ import {
   initReaderReleaseTimer,
 } from "../track/readerReleaseTimer";
 import { dispatchVtEvent } from "./events";
+import {
+  scheduleSessionOrderSync,
+  syncWindowSessionOrder,
+} from "../track/dataStore";
+import {
+  attachWindowSessionTracking,
+  scheduleZoteroSessionSave,
+} from "../track/windowSessionOrder";
 import { initMainPaneDrop, destroyMainPaneDrop } from "../drag/mainPaneDrop";
 import {
   initNewCategoryDrop,
@@ -141,6 +149,11 @@ export async function initVerticalTabs(
   // Track and scan THIS window first so per-window category restoration can
   // match saved layouts by their overlap with this window's open tabs.
   startTracking(win.document);
+  attachWindowSessionTracking(win, () => {
+    scheduleSessionOrderSync();
+    scheduleZoteroSessionSave();
+  });
+  scheduleZoteroSessionSave(1500);
   await refreshOpenedPDFs(win.document);
   await initCategoryManager(win.document);
   loadStartupReadTimeCandidates(getData(win.document));
