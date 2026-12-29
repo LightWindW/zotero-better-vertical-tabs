@@ -13,12 +13,14 @@
  * session restore has settled.
  */
 
-import { getPref } from "../../utils/prefs";
+import { getPref, setPref } from "../../utils/prefs";
 import { getString } from "../../utils/locale";
 import { setDialogOpen } from "../sidebar/state";
+import { fillDialogSurface } from "../ui/dialogSurface";
 import { stopTracking } from "./itemTracker";
 import {
   appendClosedWindowRecord,
+  clearSavedWindowsExcept,
   deleteWindowLayoutRecords,
   scheduleSessionOrderSync,
   takeClosedWindowRecords,
@@ -31,7 +33,13 @@ import {
   isWindowDissolving,
   markWindowDissolving,
   scheduleZoteroSessionSave,
+  getDocSyncWindowId,
 } from "./windowSessionOrder";
+import { notifySyncWindowRemoved } from "../sync/syncService";
+import {
+  installWindowInnerHTMLGuard,
+  disarmWindowItemTreeUpdates,
+} from "../core/dyingDocumentGuard";
 
 const STARTUP_RESTORE_STARTED_KEY = Symbol.for(
   "bvt-vt-closed-windows-startup-restore-started",
@@ -96,23 +104,38 @@ export function recordClosedWindowOnUnload(
 ): Promise<void> {
   try {
     if (isWindowDissolving(win)) return Promise.resolve();
-    if (getPref("verticalTabs.restoreClosedWindows") === false) {
-      return Promise.resolve();
-    }
     // Full application quit: Zotero saves all still-open windows into
     // session.json itself; only manual window closes need extra records.
     if ((Zotero as any).closing === true) return Promise.resolve();
 
+    const windowID = getWindowRuntimeID(win);
+    const processID = getCurrentProcessID();
+
+    if (getPref("verticalTabs.restoreClosedWindows") === false) {
+      // Manual close with restore disabled = permanent close. Delete this
+      // window's tabs/categories from cross-device sync too (and drop its
+      // local layout record by exact runtime IDs, without session-tab multiset
+      // matching so an identical sibling window is never touched).
+      notifySyncWindowRemoved(win);
+      const recordIDs = [
+        windowID,
+        getDocClaimedRecordID(win.document),
+      ].filter((id): id is string => !!id);
+      return recordIDs.length
+        ? deleteWindowLayoutRecords(recordIDs).catch(() => {})
+        : Promise.resolve();
+    }
+
     const sessionState = captureWindowSessionState(win);
     if (!sessionState) return Promise.resolve();
 
-    const windowID = getWindowRuntimeID(win);
-    const processID = getCurrentProcessID();
+    const syncWindowId = getDocSyncWindowId(win.document);
     const entry = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       closedAt: Date.now(),
       ...(processID !== undefined ? { processID } : {}),
       ...(windowID ? { recordWindowID: windowID } : {}),
+      ...(syncWindowId ? { syncWindowId } : {}),
       sessionState,
       ...(layoutData
         ? { layoutData: JSON.parse(JSON.stringify(layoutData)) }
@@ -155,7 +178,15 @@ async function runClosedWindowRestoreAtStartup(): Promise<void> {
     return entry.processID !== currentPid;
   }).catch(() => []);
 
-  if (!enabled || entries.length === 0) return;
+  if (!enabled) {
+    // Restore was disabled while windows were sitting in the closed-window
+    // queue: those windows will never be restored, so drop their sync records.
+    for (const entry of entries) {
+      if (entry.syncWindowId) notifySyncWindowRemoved(entry.syncWindowId);
+    }
+    return;
+  }
+  if (entries.length === 0) return;
 
   const openMainWindow = (Zotero as any).openMainWindow;
   if (typeof openMainWindow !== "function") return;
@@ -171,6 +202,7 @@ async function runClosedWindowRestoreAtStartup(): Promise<void> {
       entry.sessionState,
       entry.layoutData,
       entry.recordWindowID,
+      entry.syncWindowId,
     );
     if (!sessionState) continue;
 
@@ -224,11 +256,15 @@ export async function promptDissolveMainWindow(doc: Document): Promise<void> {
   const win = resolveWindowForDoc(doc);
   if (!win || isWindowDissolving(win)) return;
   if (countLiveMainWindows() <= 1) return;
+  if (getPref("verticalTabs.confirmDissolveWindow") === false) {
+    await dissolveMainWindow(win);
+    return;
+  }
 
   setDialogOpen(doc, true);
-  const dialogData: { [key: string]: any } = {};
+  const dialogData: { [key: string]: any } = { dontAskAgain: false };
 
-  const dialog = new ztoolkit.Dialog(1, 1)
+  const dialog = new ztoolkit.Dialog(2, 1)
     .addCell(0, 0, {
       tag: "div",
       namespace: "html",
@@ -236,16 +272,57 @@ export async function promptDissolveMainWindow(doc: Document): Promise<void> {
         textContent: getString("vertical-tabs-dissolve-window-confirm-message"),
       },
       styles: {
-        padding: "8px 0",
+        padding: "4px 0",
         fontSize: "13px",
         lineHeight: "1.5",
         maxWidth: "360px",
       },
     })
+    .addCell(
+      1,
+      0,
+      {
+        tag: "label",
+        namespace: "html",
+        styles: {
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          cursor: "pointer",
+          margin: "6px 0 2px",
+          fontSize: "13px",
+        },
+        children: [
+          {
+            tag: "input",
+            namespace: "html",
+            id: "vt-dissolve-dont-ask-checkbox",
+            attributes: {
+              type: "checkbox",
+              "data-bind": "dontAskAgain",
+              "data-prop": "checked",
+            },
+            styles: { margin: "0" },
+          },
+          {
+            tag: "span",
+            namespace: "html",
+            properties: {
+              textContent: getString("vertical-tabs-dont-ask-again"),
+            },
+          },
+        ],
+      },
+      false,
+    )
     .addButton(getString("vertical-tabs-confirm"), "confirm")
     .addButton(getString("vertical-tabs-cancel"), "cancel")
     .setDialogData(dialogData)
     .open(getString("vertical-tabs-dissolve-window-confirm-title"));
+
+  dialogData.loadCallback = () => {
+    fillDialogSurface(dialog.window.document);
+  };
 
   try {
     await dialogData.unloadLock.promise;
@@ -254,6 +331,9 @@ export async function promptDissolveMainWindow(doc: Document): Promise<void> {
   }
 
   if (dialogData._lastButtonId !== "confirm") return;
+  if (dialogData.dontAskAgain === true) {
+    setPref("verticalTabs.confirmDissolveWindow", false);
+  }
   if (isWindowDissolving(win)) return;
   // Another window may have been closed while the dialog was open.
   if (countLiveMainWindows() <= 1) return;
@@ -265,29 +345,191 @@ async function dissolveMainWindow(win: Window): Promise<void> {
   // Mark BEFORE closing so:
   //  - recordClosedWindowOnUnload never records it into closedWindows;
   //  - categoryManager persist/writeDataForDoc become no-ops for this doc
-  //    (Zotero's closeAll() during teardown cannot re-create its layout record).
+  //    (Zotero's closeAll() during teardown cannot re-create its layout record);
+  //  - BVT render guards treat win.document as closing and never write DOM to it.
   markWindowDissolving(win);
+  // Arm DOM write guards and stop the window's React itemTree from enqueueing
+  // innerHTML commits before win.close() tears down the document.
+  installWindowInnerHTMLGuard(win);
+  disarmWindowItemTreeUpdates(win);
+
+  // Capture pure JS state snapshots synchronously BEFORE close (never read
+  // win.document after win.close()).
+  const recordIDs = [
+    getWindowRuntimeID(win),
+    getDocClaimedRecordID(win.document),
+  ].filter((id): id is string => !!id);
+  const closingSessionState = captureWindowSessionState(win) ?? undefined;
+  const syncWindowId = getDocSyncWindowId(win.document);
+
+  // Stop tracking before close (pure state/timer cleanup, no DOM writes).
   try {
     stopTracking(win.document);
   } catch {
     // Continue closing even if tracking teardown had nothing to stop.
   }
 
-  const recordIDs = [
-    getWindowRuntimeID(win),
-    getDocClaimedRecordID(win.document),
-  ].filter((id): id is string => !!id);
-
-  const closingSessionState = captureWindowSessionState(win) ?? undefined;
-  await deleteWindowLayoutRecords(recordIDs, closingSessionState).catch(
-    () => {},
-  );
-
+  // Close IMMEDIATELY like Zotero's native × button — do NOT `await` layout
+  // deletion or run a sync upload while the window is still alive but marked
+  // dissolving. Zotero then runs ZoteroPane.destroy() + closeAll() cleanly with
+  // onMainWindowUnload doing only non-DOM listener/timer teardown.
   try {
     win.close();
   } catch {
     // Ignore if the window is already closing.
   }
+
+  // Post-close bookkeeping: operates on the shared data file and the global
+  // sync removal list only — never on the closing window's DOM.
+  const removeLayoutPromise = deleteWindowLayoutRecords(
+    recordIDs,
+    closingSessionState,
+  ).catch(() => {});
+
+  // Dissolving permanently removes this window's tabs/categories from sync.
+  if (syncWindowId) {
+    try {
+      notifySyncWindowRemoved(syncWindowId);
+    } catch {
+      // Sync bookkeeping must never block window dissolution.
+    }
+  }
   scheduleZoteroSessionSave(800);
   scheduleSessionOrderSync(1200);
+
+  await removeLayoutPromise;
+}
+
+let deleteSavedWindowsRunning = false;
+
+function getLiveMainWindowsList(): Window[] {
+  try {
+    return (Zotero.getMainWindows() as Window[]).filter(
+      (w) => w && !(w as any).closed,
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Pick the main window that last performed an action:
+ * 1. If preferences is embedded in a main window, that window itself;
+ * 2. Otherwise walk `window.opener` (the window that opened preferences);
+ * 3. Otherwise the main window with the largest `ZoteroPane.lastActivated`
+ *    (fallback: most recent window / first main window).
+ */
+function resolveKeepMainWindow(
+  prefsWin: Window,
+  mainWindows: Window[],
+): Window {
+  if (mainWindows.length === 1) return mainWindows[0];
+  if (mainWindows.includes(prefsWin)) return prefsWin;
+
+  let current: Window | null = prefsWin;
+  for (let hop = 0; current && hop < 5; hop++) {
+    if (mainWindows.includes(current)) return current;
+    try {
+      current = (current as any).opener ?? null;
+    } catch {
+      current = null;
+    }
+  }
+
+  let best: Window | undefined;
+  let bestActivated = -1;
+  for (const w of mainWindows) {
+    let activated = 0;
+    try {
+      activated = Number((w as any).ZoteroPane?.lastActivated) || 0;
+    } catch {
+      activated = 0;
+    }
+    if (activated > bestActivated) {
+      bestActivated = activated;
+      best = w;
+    }
+  }
+  if (best) return best;
+
+  try {
+    const recent = (Services as any)?.wm?.getMostRecentWindow?.(
+      "navigator:browser",
+    );
+    if (recent && mainWindows.includes(recent)) return recent;
+  } catch {
+    // Ignore window manager lookup failures.
+  }
+  return mainWindows[0];
+}
+
+/** Preferences action: dissolve all other windows and clear saved window records. */
+export async function promptDeleteAllSavedWindows(
+  prefsWin: Window,
+): Promise<void> {
+  if (deleteSavedWindowsRunning || prefsWin.closed) return;
+  deleteSavedWindowsRunning = true;
+
+  setDialogOpen(prefsWin.document, true);
+  const dialogData: { [key: string]: any } = {};
+  const dialog = new ztoolkit.Dialog(1, 1)
+    .addCell(0, 0, {
+      tag: "div",
+      namespace: "html",
+      properties: {
+        textContent: getString(
+          "vertical-tabs-delete-saved-windows-confirm-message",
+        ),
+      },
+      styles: {
+        padding: "4px 0",
+        fontSize: "13px",
+        lineHeight: "1.5",
+        maxWidth: "380px",
+      },
+    })
+    .addButton(getString("vertical-tabs-confirm"), "confirm")
+    .addButton(getString("vertical-tabs-cancel"), "cancel")
+    .setDialogData(dialogData)
+    .open(getString("vertical-tabs-delete-saved-windows"));
+
+  dialogData.loadCallback = () => {
+    fillDialogSurface(dialog.window.document);
+  };
+
+  try {
+    await dialogData.unloadLock.promise;
+  } finally {
+    setDialogOpen(prefsWin.document, false);
+  }
+
+  try {
+    if (dialogData._lastButtonId !== "confirm") return;
+
+    const mainWindows = getLiveMainWindowsList();
+    if (mainWindows.length === 0) return;
+    const keepWin = resolveKeepMainWindow(prefsWin, mainWindows);
+
+    for (const w of mainWindows) {
+      if (w === keepWin || (w as any).closed || isWindowDissolving(w)) {
+        continue;
+      }
+      // Never close the last remaining window.
+      if (countLiveMainWindows() <= 1) break;
+      await dissolveMainWindow(w).catch(() => {});
+    }
+
+    const keepRecordIDs = keepWin.document
+      ? [
+          getWindowRuntimeID(keepWin),
+          getDocClaimedRecordID(keepWin.document),
+        ].filter((id): id is string => !!id)
+      : [];
+    await clearSavedWindowsExcept(keepRecordIDs).catch(() => {});
+
+    scheduleZoteroSessionSave(600);
+    scheduleSessionOrderSync(1000);
+  } finally {
+    deleteSavedWindowsRunning = false;
+  }
 }

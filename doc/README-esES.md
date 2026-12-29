@@ -41,7 +41,7 @@ La VT de la ventana principal admite actualmente:
 
 3. **Búsqueda de pestañas**: Filtra rápidamente las pestañas abiertas mediante el cuadro de búsqueda situado en la parte superior.
 
-4. **Arrastrar y soltar**: Arrastre pestañas para reordenarlas o clasificarlas; también se pueden arrastrar categorías enteras. Use **Ctrl/Shift+clic** para seleccionar múltiples pestañas y arrastrarlas en lote.
+4. **Arrastrar y soltar**: Arrastre pestañas para reordenarlas o clasificarlas; también se pueden arrastrar categorías enteras. Use **Ctrl/Shift+clic** para seleccionar múltiples pestañas y arrastrarlas en lote. En el modo de múltiples ventanas de Zotero 11, también puede arrastrar pestañas, pestañas de biblioteca y categorías completas entre ventanas.
 
 5. **Guardar e importar categorías**: Guarde las categorías que use con frecuencia localmente e impórtelas con un solo clic cuando las necesite.
 
@@ -121,7 +121,18 @@ Mantenga su espacio de lectura sincronizado entre dispositivos mediante una carp
 
 La carpeta de sincronización contiene `BVT-vertical-tabs-sync.json` y la carpeta de imágenes `Tab preview figs`. Sincronice la carpeta completa. La transferencia entre dispositivos depende del cliente y del servicio de nube que utilice.
 
-## 8️⃣ Preferencias
+## 8️⃣ Múltiples ventanas y pestañas de biblioteca en Zotero 11
+
+En Zotero 11, la barra lateral vertical se divide en dos áreas: arriba la de **Pestañas de biblioteca** y abajo la de **Pestañas normales**.
+
+- **Abrir bibliotecas como pestañas**: Arrastre una carpeta de colección al área de **Pestañas de biblioteca** o haga clic derecho en una colección y elija **«Abrir en nueva pestaña»** para abrirla como una pestaña de biblioteca.
+- **Gestionar pestañas de biblioteca**: Reordene las pestañas de biblioteca en la barra lateral o muévalas entre ventanas.
+- **Añadir a una nueva ventana**: Los menús contextuales de pestañas, pestañas de biblioteca y categorías incluyen **«Añadir a una nueva ventana»** para abrirlas en una nueva ventana.
+- **Arrastrar entre ventanas**: Arrastre pestañas, pestañas de biblioteca y categorías completas entre ventanas de Zotero, con una experiencia de arrastre más fluida e intuitiva en la barra lateral.
+- **Restaurar ventanas cerradas con ×**: Zotero no restaura en el siguiente inicio las ventanas cerradas con el botón ×. Active **«Restaurar ventanas cerradas manualmente al reiniciar Zotero»** en Preferencias (activado de forma predeterminada) para que esas ventanas y sus pestañas se restauren al volver a iniciar Zotero.
+- **Disolver ventana definitivamente**: Para cerrar una ventana y que no se restaure nunca, use **«Más → Disolver ventana»**. Para mostrar una confirmación antes, active **«Mostrar confirmación antes de disolver una ventana»** en Preferencias. **«Disolver todas las ventanas guardadas»** cierra definitivamente todas las ventanas guardadas excepto la última que realizó una acción.
+
+## 9️⃣ Preferencias
 
 El complemento ofrece las siguientes preferencias (`Editar` → `Preferencias` → `Better Vertical Tabs`):
 
@@ -133,6 +144,10 @@ El complemento ofrece las siguientes preferencias (`Editar` → `Preferencias` �
 - **Indicador de resalte del lector PDF**: Muestra una barra indicadora verde en las pestañas con un lector PDF abierto; puede desactivarse.
 - **Cierre automático de lectores inactivos**: Cuando está activado, los lectores PDF inactivos durante más de X minutos se cierran automáticamente.
 - **Cierre automático de pestañas inactivas**: Cuando está activado, las pestañas inactivas durante más de X días se cierran automáticamente; desactivado por defecto.
+- **Ocultar barra de pestañas nativa**: Oculta la barra de pestañas horizontal nativa de Zotero; está activada por defecto. Puedes volver a mostrarla en las preferencias.
+- **Restaurar ventanas cerradas manualmente al reiniciar Zotero**: Activado de forma predeterminada. Restaura al siguiente inicio las ventanas cerradas con ×.
+- **Mostrar confirmación antes de disolver una ventana**: Muestra un aviso de confirmación antes de cerrar definitivamente la ventana actual con «Más → Disolver ventana».
+- **Disolver todas las ventanas guardadas**: Cierra definitivamente todas las ventanas guardadas excepto la última que realizó una acción.
 
 ---
 
@@ -148,7 +163,7 @@ El complemento ofrece las siguientes preferencias (`Editar` → `Preferencias` �
 
 # ⚠️ Problemas conocidos
 
-1. Actualmente, la VT solo sincroniza el orden de las pestañas desde la barra de pestañas nativa de Zotero en una dirección: arrastrar pestañas en la barra nativa no sincronizará su orden con la VT, lo que puede provocar inconsistencias. Se recomienda gestionar el orden de las pestañas mediante la VT, o usar "Más → Ocultar pestañas nativas" para mostrar solo la barra de pestañas vertical.
+1. Actualmente, la VT solo sincroniza el orden de las pestañas desde la barra de pestañas nativa de Zotero en una dirección: arrastrar pestañas en la barra nativa no sincronizará su orden con la VT, lo que puede provocar inconsistencias. Se recomienda gestionar el orden de las pestañas mediante la VT, o activar **Ocultar barra de pestañas nativa** en las preferencias para mostrar solo la barra de pestañas vertical.
 
 ---
 

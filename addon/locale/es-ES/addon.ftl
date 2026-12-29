@@ -37,6 +37,7 @@ vertical-tabs-unpin = Desfijar barra lateral
 vertical-tabs-rename = Renombrar
 vertical-tabs-delete = Eliminar
 vertical-tabs-add-category = Agregar categoría
+vertical-tabs-add-to-new-window = Añadir a una nueva ventana
 
 vertical-tabs-authors = Autores
 vertical-tabs-year = Año
@@ -84,8 +85,12 @@ vertical-tabs-sync-disabled = Primero activa la sincronización en Preferencias
 vertical-tabs-import-category = Importar categoría
 vertical-tabs-dissolve-window = Disolver ventana
 vertical-tabs-dissolve-window-disabled-hint = Disponible con varias ventanas abiertas
+vertical-tabs-library-tabs-disabled-hint = Disponible con varias pestañas de biblioteca abiertas
 vertical-tabs-dissolve-window-confirm-title = Disolver ventana
 vertical-tabs-dissolve-window-confirm-message = ¿Cerrar definitivamente esta ventana? Las pestañas y categorías de esta ventana desaparecerán y no se restaurarán al iniciar Zotero de nuevo.
+vertical-tabs-dont-ask-again = No volver a mostrar
+vertical-tabs-delete-saved-windows = Disolver todas las ventanas guardadas
+vertical-tabs-delete-saved-windows-confirm-message = ¿Eliminar todas las ventanas guardadas? Se cerrarán definitivamente todas las ventanas excepto la última que ejecutó una acción, y sus pestañas, categorías y registros no se restaurarán.
 vertical-tabs-hide-native-tab-bar = Ocultar pestañas nativas
 vertical-tabs-show-native-tab-bar = Mostrar pestañas nativas
 vertical-tabs-plugin-settings = Ajustes del complemento
@@ -127,6 +132,8 @@ vertical-tabs-help-section-5-title = 5. Optimización automática de memoria del
 vertical-tabs-help-section-5-content = Zotero abre los PDFs en lectores aislados. Cuantos más lectores estén abiertos, más memoria se consume, lo que puede ralentizar Zotero.<br/><br/>Las pestañas con un lector PDF activo se marcan con una barra indicadora verde en el borde izquierdo (este indicador se puede desactivar en los Ajustes del complemento).<br/><br/>Desde el menú de clic derecho de la pestaña, puede cerrar o abrir manualmente el lector para liberar memoria (esto no cierra la pestaña). El complemento también admite el cierre automático de lectores inactivos durante un período determinado; el valor predeterminado es 120 minutos, ajustable en "Ajustes del complemento".<br/><br/>El complemento también puede cerrar automáticamente pestañas no utilizadas durante mucho tiempo, pero esta función debe activarse manualmente en "Ajustes del complemento".
 vertical-tabs-help-section-6-title = 6. Otros ajustes
 vertical-tabs-help-section-6-content = - "Más > Ocultar/Mostrar pestañas nativas" permite ocultar la barra de pestañas horizontal nativa de Zotero.<br/>- En "Ajustes del complemento", puede activar la visualización del campo Extra en las pestañas para anotaciones; una vez activado, aparece la opción "Editar Extra" en el menú de clic derecho de la pestaña.<br/>- "Ajustes del complemento" admite un efecto de vidrio esmerilado, aunque no es compatible en la interfaz del lector.<br/>- "Ajustes del complemento" admite la personalización de los colores de las categorías.
+vertical-tabs-help-section-7-title = 7. Ventanas múltiples y pestañas de biblioteca
+vertical-tabs-help-section-7-content = En Zotero 11, la barra lateral vertical se divide en un área superior de "Pestañas de biblioteca" y otra inferior de "Pestañas normales".<br/><br/>- Arrastra una carpeta de colección al área "Pestañas de biblioteca", o haz clic derecho en una colección y elige "Abrir en nueva pestaña", para crear una pestaña de biblioteca. Las pestañas de biblioteca se pueden reordenar o mover entre ventanas.<br/>- Los menús contextuales de pestañas, pestañas de biblioteca y categorías incluyen "Añadir a una nueva ventana". También puedes arrastrar pestañas, pestañas de biblioteca y categorías completas directamente entre ventanas.<br/>- Por defecto, Zotero 11 no restaura al siguiente inicio las ventanas cerradas con ×. Activa "Restaurar ventanas cerradas manualmente al reiniciar Zotero" en las preferencias del complemento (activado de forma predeterminada) para no perder pestañas. Para cerrar una ventana definitivamente y que no se restaure, usa Más → Disolver ventana desde el cuadro de búsqueda de la barra lateral vertical. También puedes activar una confirmación antes de disolver una ventana o usar "Disolver todas las ventanas guardadas" en Preferencias.
 
 # Subtítulo de pestaña personalizado (diálogo de ajustes)
 vertical-tabs-subtitle-dialog-title = Better Vertical Tabs — Subtítulo de pestaña personalizado

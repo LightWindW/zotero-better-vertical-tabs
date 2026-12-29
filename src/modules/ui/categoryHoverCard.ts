@@ -98,6 +98,9 @@ function showCategoryCard(
 /** The card only makes sense in the collapsed strip with auto-expand off. */
 function shouldShow(doc: Document): boolean {
   const sidebar = doc.getElementById(SIDEBAR_ID);
+  if (sidebar?.classList.contains("vt-hover-locked")) {
+    return false;
+  }
   if (!sidebar?.classList.contains("vertical-tabs-sidebar-floating")) {
     return false;
   }

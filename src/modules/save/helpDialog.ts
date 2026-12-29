@@ -38,6 +38,10 @@ const HELP_SECTIONS = [
     titleKey: "vertical-tabs-help-section-6-title",
     contentKey: "vertical-tabs-help-section-6-content",
   },
+  {
+    titleKey: "vertical-tabs-help-section-7-title",
+    contentKey: "vertical-tabs-help-section-7-content",
+  },
 ] as const;
 
 function detachEscListener(doc: Document): void {

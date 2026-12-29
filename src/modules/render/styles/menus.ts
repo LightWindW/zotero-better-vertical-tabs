@@ -147,7 +147,8 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
         color: #A2A2A2;
       }
 
-      #${SIDEBAR_ID} .vertical-tabs-more-btn {
+      #${SIDEBAR_ID} .vertical-tabs-more-btn,
+      #${SIDEBAR_ID} .vertical-tabs-pin-btn {
         color: #A2A2A2;
       }
 
@@ -180,9 +181,11 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
       }
 
       #${SIDEBAR_ID} .vertical-tabs-category-header:hover,
+      #${SIDEBAR_ID} .vertical-tabs-category-header.vt-sidebar-row-hover,
       #${SIDEBAR_ID} .vertical-tabs-item:hover,
       #${SIDEBAR_ID} .vertical-tabs-item.vt-sidebar-row-hover,
-      #${SIDEBAR_ID} .vertical-tabs-home-btn:hover {
+      #${SIDEBAR_ID} .vertical-tabs-home-btn:hover,
+      #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-sidebar-row-hover:not(.active) {
         background: var(--material-hover, rgba(255, 255, 255, 0.05));
       }
 
@@ -222,8 +225,23 @@ export const menusStyles = `    /* Shared dialog enter/leave animations: the imp
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
       }
 
-      #${SIDEBAR_ID} .vertical-tabs-home-btn.active:hover {
+      #${SIDEBAR_ID} .vertical-tabs-home-btn.active:hover,
+      #${SIDEBAR_ID} .vertical-tabs-home-btn.active.vt-sidebar-row-hover {
         background: #494949;
         box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+      }
+
+      #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-home-btn:hover:not(.vt-sidebar-row-hover) {
+        background: #303030;
+        box-shadow: none;
+      }
+
+      #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-home-btn.active:hover:not(.vt-sidebar-row-hover) {
+        background: #494949;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+      }
+
+      #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-category-header:hover:not(.vt-sidebar-row-hover) {
+        background: transparent;
       }
 `;

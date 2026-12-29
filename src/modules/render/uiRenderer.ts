@@ -9,6 +9,7 @@ import {
 import { getSubtitleFields } from "./subtitleFields";
 import { updateActiveCategoryHighlight } from "./categoryHighlight";
 import { clearTabSelection } from "../drag/multiSelect";
+import { getCategoriesContainer } from "../sidebar/sidebar";
 import { createEl } from "./dom";
 import { createItemElement } from "./itemRow";
 import type { RowRenderOptions } from "./itemRow";
@@ -240,12 +241,33 @@ function renderCategories(
   updateActiveCategoryHighlight(doc);
 }
 
+/**
+ * Synchronously rebuild the categories list from ALREADY-committed `data` and
+ * `pdfs`, bypassing renderEvents' rAF coalescing and async `getData()`.
+ *
+ * Used by cross-window category handoff: the real category wrapper must exist
+ * in the DOM at its final slot in the exact same frame the flying clone card is
+ * removed (zero blank frame and no second async render cutting off the smooth
+ * unfold animation). Callers must have released the drag render hold and
+ * consumed/cancelled pending deferred or scheduled renders first.
+ */
+export function renderCategoriesSynchronously(
+  doc: Document,
+  data: VerticalTabsData,
+  pdfs: OpenedPDF[],
+): void {
+  const container = getCategoriesContainer(doc);
+  if (!container) return;
+  renderCategories(doc, container, data, pdfs);
+}
+
 export function subscribeToRenderEvents(
   doc: Document,
   getData: () => Promise<VerticalTabsData>,
   getPDFs: () => OpenedPDF[],
+  getDataSync?: () => VerticalTabsData,
 ): void {
-  startRenderEvents(doc, getData, getPDFs, renderCategories);
+  startRenderEvents(doc, getData, getPDFs, renderCategories, getDataSync);
 }
 
 export { unsubscribeFromRenderEvents } from "./renderEvents";

@@ -68,7 +68,7 @@ function clearSourceFoldGlide(wrapper: HTMLElement): void {
     }
     let ty = 0;
     if (win?.getComputedStyle) {
-      const tf = win.getComputedStyle(el).transform;
+      const tf = win.getComputedStyle(el)?.transform;
       if (tf && tf !== "none" && tf.startsWith("matrix")) {
         const parts = tf.slice(tf.indexOf("(") + 1, -1).split(",");
         const parsed = parseFloat(parts[5] ?? "");

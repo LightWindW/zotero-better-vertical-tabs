@@ -14,6 +14,7 @@ import {
   type VerticalTabsData,
 } from "../track/dataStore";
 import { openItemAsNewTab } from "../track/tabOpener";
+import { ZOTERO_ITEM_TRANSFER_TYPE } from "./dropTarget";
 import { getString } from "../../utils/locale";
 import { showToast } from "../ui/toast";
 import {
@@ -37,6 +38,44 @@ function getSelectedItems(doc: Document): Zotero.Item[] {
   } catch {
     return [];
   }
+}
+
+/**
+ * Resolve the items carried by an item-tree drag's `dataTransfer`
+ * (`zotero/item` = comma-separated item IDs). Works for BOTH same-window and
+ * cross-window drags (unlike `ZoteroPane.getSelectedItems()`, which would read
+ * the target window's selection rather than the source window's dragged rows).
+ *
+ * MUST be called synchronously inside the `drop` event handler: Gecko only
+ * allows reading `dataTransfer.getData()` before the handler yields to await.
+ * Returns `undefined` when the transfer has no readable `zotero/item` payload.
+ */
+export function resolveDraggedItemsFromDataTransfer(
+  dataTransfer: DataTransfer | null | undefined,
+): Zotero.Item[] | undefined {
+  if (!dataTransfer) return undefined;
+  let raw = "";
+  try {
+    raw = dataTransfer.getData(ZOTERO_ITEM_TRANSFER_TYPE);
+  } catch {
+    return undefined;
+  }
+  if (!raw) return undefined;
+  const ids: number[] = [];
+  const seen = new Set<number>();
+  for (const part of raw.split(",")) {
+    const id = Number.parseInt(part.trim(), 10);
+    if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  if (!ids.length) return undefined;
+  const items: Zotero.Item[] = [];
+  for (const id of ids) {
+    const item = Zotero.Items.get(id) as Zotero.Item | false | null | undefined;
+    if (item) items.push(item);
+  }
+  return items;
 }
 
 function isPDFAttachment(item: Zotero.Item): boolean {
@@ -123,13 +162,17 @@ async function waitForTabIds(
 
 /**
  * Resolve the dragged library items and prepare clean data to insert into.
+ * Pass `draggedItems` (resolved synchronously at drop time via
+ * resolveDraggedItemsFromDataTransfer) for cross-window drags; when omitted,
+ * falls back to this window's current selection (legacy behaviour).
  * Returns null when nothing can be opened (showing the missing-PDF toast when
  * there were items but no PDFs).
  */
 export async function prepareExternalDropData(
   doc: Document,
+  draggedItems?: Zotero.Item[],
 ): Promise<PreparedExternalDrop | null> {
-  const items = getSelectedItems(doc);
+  const items = draggedItems ?? getSelectedItems(doc);
   if (items.length === 0) {
     return null;
   }

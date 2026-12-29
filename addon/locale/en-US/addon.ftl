@@ -37,6 +37,7 @@ vertical-tabs-unpin = Unpin Sidebar
 vertical-tabs-rename = Rename
 vertical-tabs-delete = Delete
 vertical-tabs-add-category = Add Category
+vertical-tabs-add-to-new-window = Add to New Window
 
 vertical-tabs-authors = Authors
 vertical-tabs-year = Year
@@ -84,8 +85,12 @@ vertical-tabs-sync-disabled = Enable cross-device sync in Preferences first
 vertical-tabs-import-category = Import Category
 vertical-tabs-dissolve-window = Dissolve Window
 vertical-tabs-dissolve-window-disabled-hint = Available when multiple windows are open
+vertical-tabs-library-tabs-disabled-hint = Available when multiple library tabs are open
 vertical-tabs-dissolve-window-confirm-title = Dissolve Window
 vertical-tabs-dissolve-window-confirm-message = Permanently close this window? After closing, this window's tabs and categories will be gone and will not be restored the next time Zotero starts.
+vertical-tabs-dont-ask-again = Don't ask again
+vertical-tabs-delete-saved-windows = Dissolve All Saved Windows
+vertical-tabs-delete-saved-windows-confirm-message = Delete all saved windows? All windows except the one that last performed an action will be permanently closed, and their tabs, categories, and window records will not be restored.
 vertical-tabs-hide-native-tab-bar = Hide Native Tabs
 vertical-tabs-show-native-tab-bar = Show Native Tabs
 vertical-tabs-plugin-settings = Plugin Settings
@@ -131,6 +136,8 @@ vertical-tabs-help-section-5-title = 5. PDF Reader Automatic Memory Optimization
 vertical-tabs-help-section-5-content = Zotero opens PDFs in sandboxed readers. The more readers are open, the more memory is consumed, which can slow down Zotero.<br/><br/>Tabs with an active PDF reader are marked with a green indicator bar on the left edge (this indicator can be disabled in Plugin Settings).<br/><br/>From the tab right-click menu, you can manually close or open the reader to free memory (this does not close the tab). The plugin also supports automatically closing readers that have been inactive for a set period; the default is 120 minutes, adjustable in Plugin Settings.<br/><br/>The plugin can also auto-close long-unused tabs, but this feature must be manually enabled in Plugin Settings.
 vertical-tabs-help-section-6-title = 6. Other Settings
 vertical-tabs-help-section-6-content = - "More > Hide/Show Native Tabs" allows hiding Zotero's native horizontal tab bar.<br/>- In Plugin Settings, you can enable displaying the Extra field on tabs for annotations; once enabled, the "Edit Extra" option appears in the tab right-click menu.<br/>- Plugin Settings supports enabling a frosted glass effect, though it is not supported in the reader interface.<br/>- Plugin Settings supports customizing category colors.
+vertical-tabs-help-section-7-title = 7. Multi-Window & Library Tabs
+vertical-tabs-help-section-7-content = In Zotero 11, the vertical sidebar is divided into an upper "Library Tabs" area and a lower "Normal Tabs" area.<br/><br/>- Drag a collection folder into the "Library Tabs" area, or right-click a collection and choose "Open in New Tab", to create a library tab. Library tabs can be reordered or moved between windows.<br/>- The context menus of tabs, library tabs, and categories include "Add to New Window". You can also drag tabs, library tabs, and entire categories directly between windows.<br/>- Zotero 11 does not restore windows closed with × on the next launch by default. Enable "Restore manually closed windows on Zotero restart" in the plugin preferences (on by default) to avoid losing tabs. To close a window permanently so it is not restored, use More → Dissolve Window from the vertical sidebar search box. You can also enable a confirmation prompt before dissolving a window, or use "Dissolve All Saved Windows" in Preferences.
 
 # Custom tab subtitle (preferences dialog)
 vertical-tabs-subtitle-dialog-title = Better Vertical Tabs — Custom tab subtitle

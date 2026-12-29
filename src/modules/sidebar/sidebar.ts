@@ -136,9 +136,10 @@ function getIconColor(doc: Document): string {
   return isDarkMode(doc) ? "#A2A2A2" : "#6C6C6C";
 }
 
-function pinIconSvg(filled: boolean, doc: Document): string {
-  const color = getIconColor(doc);
-  return filled ? pinFillIcon(color) : pinIcon(color);
+function pinIconSvg(filled: boolean): string {
+  // `currentColor` lets CSS light/dark rules recolor the pin icon live when
+  // the theme switches, without rebuilding the SVG on every theme change.
+  return filled ? pinFillIcon("currentColor") : pinIcon("currentColor");
 }
 
 export function createSidebar(doc: Document): HTMLElement {
@@ -161,7 +162,7 @@ export function createSidebar(doc: Document): HTMLElement {
             classList: [PIN_BTN_CLASS],
             attributes: {
               title: getString(
-                isPinned() ? "vertical-tabs-unpin" : "vertical-tabs-pin",
+                isPinned(doc) ? "vertical-tabs-unpin" : "vertical-tabs-pin",
               ),
             },
             children: [
@@ -291,7 +292,7 @@ export function createSidebar(doc: Document): HTMLElement {
 
       // After typing, wait for the next mouse position before deciding collapse.
       // (This part must stay immediate — it is what keeps VT open while typing.)
-      if (isPinned()) return;
+      if (isPinned(doc)) return;
       setWaitMouseMoveAfterInput(doc, true);
       clearLeaveTimer(doc);
       setupInputPositionListener(doc);
@@ -327,7 +328,7 @@ export function createSidebar(doc: Document): HTMLElement {
     ) as HTMLElement | null;
     if (pinBtn) {
       pinBtn.title = getString(
-        isPinned() ? "vertical-tabs-unpin" : "vertical-tabs-pin",
+        isPinned(doc) ? "vertical-tabs-unpin" : "vertical-tabs-pin",
       );
       const icon = pinBtn.querySelector(
         `.${PIN_ICON_CLASS}`,
@@ -336,7 +337,7 @@ export function createSidebar(doc: Document): HTMLElement {
         // DOMParser insertion (not innerHTML) — Zotero's sanitizer strips
         // the svg xmlns with a console warning / flattens it without.
         icon.textContent = "";
-        const svgEl = svgElement(doc, pinIconSvg(isPinned(), doc));
+        const svgEl = svgElement(doc, pinIconSvg(isPinned(doc)));
         if (svgEl) icon.appendChild(svgEl);
       }
     }
@@ -353,7 +354,7 @@ export function createSidebar(doc: Document): HTMLElement {
     // A menu click keeps the expanded panel open until the pointer returns.
     // Merely moving away from the row/menu must not release this suppression.
     releaseDeferredContextMenuOnSidebarEnter(doc);
-    if (isPinned() || isFloatingExpanded(doc)) return;
+    if (isPinned(doc) || isFloatingExpanded(doc)) return;
     // Auto-expand disabled: hovering the strip never expands VT — only the
     // pin button does (pinned panel).
     if (!isAutoExpandEnabled()) return;
@@ -372,7 +373,7 @@ export function createSidebar(doc: Document): HTMLElement {
       clearHoverTimer(doc);
       return;
     }
-    if (isPinned() || isFloatingExpanded(doc)) return;
+    if (isPinned(doc) || isFloatingExpanded(doc)) return;
     if (!isAutoExpandEnabled()) return;
     if (isPointOverNoExpandZone(doc, e.clientX, e.clientY)) {
       clearHoverTimer(doc);
@@ -392,7 +393,7 @@ export function createSidebar(doc: Document): HTMLElement {
   sidebar.addEventListener("mouseleave", (e: MouseEvent) => {
     // Always clear pending expand timer so a quick mouse pass doesn't expand VT
     clearHoverTimer(doc);
-    if (isPinned() || !isFloatingExpanded(doc)) return;
+    if (isPinned(doc) || !isFloatingExpanded(doc)) return;
     if (
       isAutoExpandEnabled() &&
       isPointInRightEdgeGraceZone(doc, e.clientX, e.clientY)
@@ -418,7 +419,7 @@ export function createSidebar(doc: Document): HTMLElement {
   // Leaving the 5px zone starts the normal collapse delay again. Stored in
   // DocState so destroySidebar can unregister it.
   const edgeGraceMoveHandler = (e: MouseEvent) => {
-    if (isPinned() || !isFloatingExpanded(doc) || !isAutoExpandEnabled())
+    if (isPinned(doc) || !isFloatingExpanded(doc) || !isAutoExpandEnabled())
       return;
     if (isPointInRightEdgeGraceZone(doc, e.clientX, e.clientY)) {
       startEdgeGraceTimer(doc);
@@ -467,7 +468,7 @@ export function createSidebar(doc: Document): HTMLElement {
       y > rect.bottom
     )
       return false;
-    if (isPinned() || isFloatingExpanded(doc)) return true;
+    if (isPinned(doc) || isFloatingExpanded(doc)) return true;
     if (!isAutoExpandEnabled()) return true;
     const rows = sidebar.querySelectorAll(
       ".vertical-tabs-header, .vertical-tabs-home-btn",
@@ -530,7 +531,7 @@ export function createSidebar(doc: Document): HTMLElement {
 
   function applyResizeWidth(width: number): void {
     sidebar.style.setProperty("--vt-expanded-width", `${width}px`);
-    if (isPinned()) {
+    if (isPinned(doc)) {
       const target = findOrCreateWrapper(doc);
       if (target) {
         applyPinnedWidth(target.wrapper, width);
@@ -595,7 +596,7 @@ export function createSidebar(doc: Document): HTMLElement {
       },
       {
         durationMs: DRAG_TOGGLE_ANIMATION_MS,
-        targetWidth: getCollapsedStripWidth,
+        targetWidth: () => getCollapsedStripWidth(doc),
       },
     );
   }
@@ -621,7 +622,7 @@ export function createSidebar(doc: Document): HTMLElement {
         wrapperTargetWidth: () =>
           isAutoExpandEmbeddedEnabled()
             ? gesture.desiredWidth
-            : getCollapsedStripWidth(),
+            : getCollapsedStripWidth(doc),
       },
     );
   }
@@ -639,7 +640,7 @@ export function createSidebar(doc: Document): HTMLElement {
     if (resizeGesture) {
       const gesture = resizeGesture;
       const target =
-        gesture.mode === "pinned" || isPinned()
+        gesture.mode === "pinned" || isPinned(doc)
           ? findOrCreateWrapper(doc)
           : null;
       const maxWidth = target
@@ -650,14 +651,14 @@ export function createSidebar(doc: Document): HTMLElement {
             e.clientX - startX,
             MIN_WIDTH,
             maxWidth,
-            getCollapsedStripWidth(),
+            getCollapsedStripWidth(doc),
           )
         : resolveResizeGesture(
             gesture.phase,
             newWidth,
             MIN_WIDTH,
             maxWidth,
-            getCollapsedStripWidth(),
+            getCollapsedStripWidth(doc),
           );
       gesture.phase = action.phase;
       gesture.desiredWidth = action.width;
@@ -691,7 +692,7 @@ export function createSidebar(doc: Document): HTMLElement {
       return;
     }
 
-    const target = isPinned() ? findOrCreateWrapper(doc) : null;
+    const target = isPinned(doc) ? findOrCreateWrapper(doc) : null;
     const maxWidth = target
       ? getPinnedMaxWidth(doc, target.wrapper)
       : MAX_WIDTH;
@@ -699,7 +700,7 @@ export function createSidebar(doc: Document): HTMLElement {
     if (target) applyPinnedWidth(target.wrapper, clamped);
     sidebar.style.setProperty("--vt-expanded-width", `${clamped}px`);
     if (
-      !isPinned() &&
+      !isPinned(doc) &&
       isFloatingExpanded(doc) &&
       isAutoExpandEnabled() &&
       isAutoExpandEmbeddedEnabled()
@@ -757,14 +758,14 @@ export function createSidebar(doc: Document): HTMLElement {
     // releasing inside leaves the expanded panel open.
     if (
       (!gesture || gesture.phase === "open") &&
-      !isPinned() &&
+      !isPinned(doc) &&
       !isMouseOverVt(doc, e.clientX, e.clientY)
     ) {
       scheduleCollapse(doc);
     }
     if (
       gesture?.phase === "closed" &&
-      !isPinned() &&
+      !isPinned(doc) &&
       isAutoExpandEnabled() &&
       isMouseOverVt(doc, e.clientX, e.clientY) &&
       !isPointOverNoExpandZone(doc, e.clientX, e.clientY)
@@ -779,7 +780,7 @@ export function createSidebar(doc: Document): HTMLElement {
     e.stopPropagation();
     startX = Math.min(e.clientX, sidebar.getBoundingClientRect().right);
     startWidth = sidebar.offsetWidth;
-    const pinned = isPinned();
+    const pinned = isPinned(doc);
     resizeGesture =
       pinned || (isAutoExpandEnabled() && isFloatingExpanded(doc))
         ? {

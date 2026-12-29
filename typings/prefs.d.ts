@@ -28,6 +28,7 @@ declare namespace _ZoteroTypes {
       "verticalTabs.enableBlur": boolean;
       "verticalTabs.nativeTabBarHidden": boolean;
       "verticalTabs.restoreClosedWindows": boolean;
+      "verticalTabs.confirmDissolveWindow": boolean;
       "verticalTabs.autoExpand": boolean;
       "verticalTabs.autoExpandEmbedded": boolean;
       "verticalTabs.applyExpandCollapseAnimation": boolean;

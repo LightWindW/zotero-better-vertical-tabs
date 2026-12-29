@@ -188,7 +188,7 @@ export function getContextMenuColors(doc: Document): ContextMenuColors {
       shadow: "0 2px 8px rgba(0,0,0,0.3)",
       hoverBg: "rgba(255,255,255,0.08)",
       swatchBorder: "1px solid #666",
-      swatchBorderSelected: "1.5px solid #aaa",
+      swatchBorderSelected: "2px solid #aaa",
       backdropFilter: "blur(20px)",
     };
   }
@@ -201,7 +201,7 @@ export function getContextMenuColors(doc: Document): ContextMenuColors {
     shadow: "0 2px 8px rgba(0,0,0,0.12)",
     hoverBg: "rgba(0,0,0,0.06)",
     swatchBorder: "1px solid #999",
-    swatchBorderSelected: "1.5px solid #6C6C6C",
+    swatchBorderSelected: "2px solid #6C6C6C",
     backdropFilter: "blur(20px)",
   };
 }

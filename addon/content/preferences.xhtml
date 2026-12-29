@@ -75,11 +75,25 @@
         "
         data-l10n-id="pref-vertical-tabs-restore-closed-windows-hint"
       />
+      <checkbox
+        id="zotero-prefpane-__addonRef__-confirm-dissolve-window"
+        preference="verticalTabs.confirmDissolveWindow"
+        data-l10n-id="pref-vertical-tabs-confirm-dissolve-window"
+        style="margin-top: 4px; margin-bottom: 6px; margin-left: 24px"
+      />
 
       <checkbox
         id="zotero-prefpane-__addonRef__-show-extra"
         preference="verticalTabs.showExtra"
         data-l10n-id="pref-vertical-tabs-show-extra"
+      />
+
+      <html:div
+        style="
+          height: 0;
+          margin: 4px 0 8px;
+          border-top: 1px solid var(--color-panedivider);
+        "
       />
 
       <checkbox
@@ -89,16 +103,15 @@
       />
 
       <checkbox
-        id="zotero-prefpane-__addonRef__-auto-expand-embedded"
-        preference="verticalTabs.autoExpandEmbedded"
-        data-l10n-id="pref-vertical-tabs-auto-expand-embedded"
-      />
-
-      <checkbox
         id="zotero-prefpane-__addonRef__-apply-expand-collapse-animation"
         preference="verticalTabs.applyExpandCollapseAnimation"
         data-l10n-id="pref-vertical-tabs-apply-expand-collapse-animation"
-        style="margin-bottom: 12px"
+      />
+
+      <checkbox
+        id="zotero-prefpane-__addonRef__-auto-expand-embedded"
+        preference="verticalTabs.autoExpandEmbedded"
+        data-l10n-id="pref-vertical-tabs-auto-expand-embedded"
       />
     </html:div>
   </html:div>
@@ -365,6 +378,23 @@
       <html:div
         style="font-size: 11px; color: #888; margin-top: 2px"
         data-l10n-id="pref-vertical-tabs-clear-card-figures-hint"
+      />
+
+      <html:div style="margin-top: 6px">
+        <html:button
+          id="__addonRef__-delete-saved-windows"
+          data-l10n-id="pref-vertical-tabs-delete-saved-windows"
+          style="padding: 4px 12px; cursor: pointer"
+        />
+      </html:div>
+      <html:div
+        style="
+          font-size: 11px;
+          color: #888;
+          margin-top: 4px;
+          line-height: 1.4;
+        "
+        data-l10n-id="pref-vertical-tabs-delete-saved-windows-hint"
       />
     </html:div>
   </html:div>

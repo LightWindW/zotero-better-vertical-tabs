@@ -17,6 +17,7 @@
 import { getCategoriesContainer } from "../sidebar/sidebar";
 import type { VerticalTabsData } from "../track/dataStore";
 import type { OpenedPDF } from "../track/itemTracker";
+import { isDocWindowClosing } from "../track/windowSessionOrder";
 import { getItemInfo } from "./itemInfoCache";
 import { dispatchVtEvent } from "../core/events";
 import {
@@ -28,10 +29,7 @@ import {
   cancelCategoryCollapseAnimation,
   toggleCategoryCollapseAnimated,
 } from "./categoryCollapse";
-import {
-  isFloatDragActive,
-  runAfterFloatDrag,
-} from "../drag/floatDragCard";
+import { isFloatDragActive, runAfterFloatDrag } from "../drag/floatDragCard";
 import { clearDropPreview } from "../drag/dropPreview";
 import {
   consumeDropOutlineFade,
@@ -194,19 +192,12 @@ export function startRenderEvents(
   getData: () => Promise<VerticalTabsData>,
   getPDFs: () => OpenedPDF[],
   renderCategories: RenderCategoriesFn,
+  getDataSync?: () => VerticalTabsData,
 ): void {
-  const renderOnce = async () => {
+  const renderCategoriesAndPostProcess = (data: VerticalTabsData) => {
+    if (isDocWindowClosing(doc)) return;
     const container = getCategoriesContainer(doc);
     if (!container) return;
-    const data = await getData();
-    // The data load is async: a drag may have STARTED while it was in flight.
-    // Committing the rebuild now would recreate the rows and make the dragged
-    // row reappear at its original position (the first-drag-after-startup
-    // case). Park the render for the drag's dragend instead.
-    if (isDragRenderLocked(doc)) {
-      markRenderDeferred(doc);
-      return;
-    }
     let pdfs = getPDFs();
     // Filter by search query (matches title or publication info)
     const query = getSearchQuery(doc);
@@ -319,11 +310,47 @@ export function startRenderEvents(
     dispatchVtEvent(doc, "vertical-tabs:rendered");
   };
 
+  const renderOnce = async () => {
+    if (isDocWindowClosing(doc)) return;
+    const container = getCategoriesContainer(doc);
+    if (!container) return;
+    const data = await getData();
+    // Re-check after the async read: the window may have closed while getData()
+    // was awaiting IO — never touch DOM on a tearing-down document.
+    if (isDocWindowClosing(doc)) return;
+    // The data load is async: a drag may have STARTED while it was in flight.
+    // Committing the rebuild now would recreate the rows and make the dragged
+    // row reappear at its original position (the first-drag-after-startup
+    // case). Park the render for the drag's dragend instead.
+    if (isDragRenderLocked(doc)) {
+      markRenderDeferred(doc);
+      return;
+    }
+    renderCategoriesAndPostProcess(data);
+  };
+
+  // Synchronous committed-data render used by local item LAND handoff at drag
+  // release: builds the real target rows immediately (while isFloatDragActive
+  // is still true so release cascades are skipped and collapsed targets stay
+  // open for the flight) and cancels any queued rAF render so it never rebuilds
+  // over the flight afterwards.
+  (doc as any).__verticalTabsRenderSyncNow = () => {
+    if (!getDataSync || isDocWindowClosing(doc)) return;
+    const win = doc.defaultView;
+    const frameId = (doc as any)[RENDER_FRAME_KEY] as number | undefined;
+    if (frameId !== undefined && win) win.cancelAnimationFrame(frameId);
+    delete (doc as any)[RENDER_FRAME_KEY];
+    delete (doc as any)[RENDER_SCHEDULED_KEY];
+    takeDeferredRender(doc);
+    renderCategoriesAndPostProcess(getDataSync());
+  };
+
   // Coalesce bursts of render events into one render per animation frame:
   // a single user action (drop, tab close, startup restore, …) often fires
   // several pdfs-changed/data-changed events in the same tick, and each used
   // to trigger its own full rebuild.
   const scheduleRender = () => {
+    if (isDocWindowClosing(doc)) return;
     // Freeze the row DOM for the duration of a drag: a rebuild would recreate
     // the rows without the collapsed drag-source class (and without the drag
     // previews), making the dragged row reappear at its original position. Park
@@ -429,6 +456,7 @@ export function unsubscribeFromRenderEvents(doc: Document): void {
     doc.removeEventListener("vertical-tabs:data-changed", renderHandler);
     delete (doc as any).__verticalTabsRenderHandler;
   }
+  delete (doc as any).__verticalTabsRenderSyncNow;
   if (visibilityHandler) {
     doc.removeEventListener(
       "vertical-tabs:visibility-changed",
@@ -472,6 +500,14 @@ export function unsubscribeFromRenderEvents(doc: Document): void {
       readerRestoredHandler,
     );
     delete (doc as any).__verticalTabsReaderRestoredHandler;
+  }
+  const pendingRaf = (doc as any)[RENDER_FRAME_KEY] as number | undefined;
+  if (typeof pendingRaf === "number") {
+    try {
+      doc.defaultView?.cancelAnimationFrame(pendingRaf);
+    } catch {
+      // Window already closed — ignore.
+    }
   }
   delete (doc as any)[RENDER_SCHEDULED_KEY];
   delete (doc as any)[RENDER_FRAME_KEY];

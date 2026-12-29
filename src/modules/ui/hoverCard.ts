@@ -323,7 +323,11 @@ let _renderToken = 0;
 let _pendingItemId: number | null = null;
 let _suppressed = false;
 const _sidebarHoverRows = new WeakMap<Document, HTMLElement>();
-const _sidebarHoverLocks = new WeakMap<Document, "menu">();
+interface SidebarHoverLockInfo {
+  tabId?: string;
+  categoryId?: string;
+}
+const _sidebarHoverLocks = new WeakMap<Document, SidebarHoverLockInfo>();
 const SIDEBAR_TOP_ZONE_SELECTOR =
   ".vertical-tabs-header, .vertical-tabs-home-block";
 
@@ -432,6 +436,7 @@ function clearSidebarHoverRow(doc: Document, dispatchEnd: boolean): void {
 
 function handleSidebarItemMouseMove(event: MouseEvent): void {
   const doc = event.currentTarget as Document;
+  if (_sidebarHoverLocks.has(doc)) return;
   if (
     isSidebarResizing(doc) ||
     doc
@@ -441,7 +446,6 @@ function handleSidebarItemMouseMove(event: MouseEvent): void {
     clearSidebarHoverRow(doc, true);
     return;
   }
-  if (_sidebarHoverLocks.has(doc)) return;
   const sidebar = doc.getElementById(SIDEBAR_ID);
   const target = event.target as Element | null;
 
@@ -501,20 +505,30 @@ function handleSidebarItemMouseMove(event: MouseEvent): void {
 
 function handleSidebarHoverClick(event: MouseEvent): void {
   const doc = event.currentTarget as Document;
-  const lock = _sidebarHoverLocks.get(doc);
-  if (!lock) return;
+  if (!_sidebarHoverLocks.has(doc)) return;
 
   const target = event.target as Element | null;
-  const menuAction = target?.closest(
-    "#vertical-tabs-item-menu [data-vt-context-menu-action]",
-  );
-  const menu = doc.getElementById("vertical-tabs-item-menu");
-  if (menu && menu.contains(target) && !menuAction) return;
+  const openMenu = target?.closest(
+    "#vertical-tabs-item-menu, #vertical-tabs-context-menu",
+  ) as HTMLElement | null;
+  if (openMenu) {
+    const menuAction = target?.closest(
+      "[data-vt-context-menu-action]",
+    );
+    // Clicking an enabled menu item (which closes or acts on the menu)
+    // releases the lock; clicking disabled items, padding or separators
+    // inside an open menu keeps it.
+    if (
+      menuAction &&
+      openMenu.contains(menuAction) &&
+      menuAction.getAttribute("aria-disabled") !== "true"
+    ) {
+      releaseSidebarHoverLock(doc);
+    }
+    return;
+  }
 
-  _sidebarHoverLocks.delete(doc);
-  doc.getElementById(SIDEBAR_ID)?.classList.remove("vt-hover-locked");
-  clearSidebarHoverRow(doc, true);
-  _suppressed = false;
+  releaseSidebarHoverLock(doc);
 }
 
 export function lockSidebarHoverForContextMenu(
@@ -528,7 +542,41 @@ export function lockSidebarHoverForContextMenu(
   _sidebarHoverRows.set(doc, row);
   row.classList.add("vt-sidebar-row-hover");
   doc.getElementById(SIDEBAR_ID)?.classList.add("vt-hover-locked");
-  _sidebarHoverLocks.set(doc, "menu");
+  const info: SidebarHoverLockInfo = {};
+  if (row.classList.contains("vertical-tabs-category-header")) {
+    const categoryId =
+      row
+        .closest(".vertical-tabs-category")
+        ?.getAttribute("data-category-id") || "";
+    if (categoryId) info.categoryId = categoryId;
+  } else if (row.dataset.tabId) {
+    info.tabId = row.dataset.tabId;
+  }
+  _sidebarHoverLocks.set(doc, info);
+}
+
+export function releaseSidebarHoverLock(doc: Document): void {
+  _sidebarHoverLocks.delete(doc);
+  doc.getElementById(SIDEBAR_ID)?.classList.remove("vt-hover-locked");
+  clearSidebarHoverRow(doc, true);
+  _suppressed = false;
+}
+
+function findSidebarHoverLockTarget(
+  doc: Document,
+  info: SidebarHoverLockInfo,
+): HTMLElement | null {
+  if (info.categoryId) {
+    return doc.querySelector<HTMLElement>(
+      `#${SIDEBAR_ID} .vertical-tabs-category[data-category-id="${CSS.escape(info.categoryId)}"] .vertical-tabs-category-header`,
+    );
+  }
+  if (info.tabId) {
+    return doc.querySelector<HTMLElement>(
+      `#${SIDEBAR_ID} .vertical-tabs-item[data-tab-id="${CSS.escape(info.tabId)}"], #${SIDEBAR_ID} .vertical-tabs-home-btn[data-tab-id="${CSS.escape(info.tabId)}"]`,
+    );
+  }
+  return null;
 }
 
 function handleSidebarItemClick(event: MouseEvent): void {
@@ -684,7 +732,7 @@ function handleItemHover(event: Event): void {
   };
   const target = event.target as HTMLElement;
   const doc = target.ownerDocument;
-  if (!doc) return;
+  if (!doc || _sidebarHoverLocks.has(doc)) return;
   if (
     isSidebarResizing(doc) ||
     doc
@@ -898,6 +946,24 @@ async function handleCardFiguresCleared(event: Event): Promise<void> {
 function handleRenderInvalidated(event: Event): void {
   const doc = eventDocument(event);
   if (!doc) return;
+  if (_sidebarHoverLocks.has(doc)) {
+    const info = _sidebarHoverLocks.get(doc);
+    const target = info ? findSidebarHoverLockTarget(doc, info) : null;
+    if (target) {
+      const prev = _sidebarHoverRows.get(doc);
+      if (prev && prev !== target) {
+        prev.classList.remove("vt-sidebar-row-hover");
+      }
+      _sidebarHoverRows.set(doc, target);
+      target.classList.add("vt-sidebar-row-hover");
+      doc.getElementById(SIDEBAR_ID)?.classList.add("vt-hover-locked");
+    } else {
+      // Target row disappeared (e.g. closed without a click): don't leave a
+      // dead lock that blocks all hover indefinitely.
+      releaseSidebarHoverLock(doc);
+    }
+    return;
+  }
   const rows = Array.from(
     doc.querySelectorAll(".vertical-tabs-item[data-item-id]"),
   ) as HTMLElement[];
@@ -976,6 +1042,7 @@ export function initHoverCard(doc: Document): void {
   doc.addEventListener("vertical-tabs:item-hover-end", handleItemHoverEnd);
   doc.addEventListener("mousemove", handleSidebarItemMouseMove);
   const resizeStartHandler = () => {
+    releaseSidebarHoverLock(doc);
     clearSidebarHoverRow(doc, true);
     _currentItemId = null;
     _pendingItemId = null;
@@ -1063,6 +1130,7 @@ export function destroyHoverCard(doc: Document): void {
   _sidebarHoverLocks.delete(doc);
   doc.getElementById(SIDEBAR_ID)?.classList.remove("vt-hover-locked");
   clearSidebarHoverRow(doc, false);
+  _suppressed = false;
   doc.removeEventListener(
     "vertical-tabs:expand-animation-complete",
     handleExpandAnimationComplete,

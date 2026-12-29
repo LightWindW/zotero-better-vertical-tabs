@@ -41,7 +41,7 @@ The main window VT currently supports:
 
 3. **Tab Search**: Quickly filter open tabs via the search box at the top.
 
-4. **Drag & Drop**: Drag tabs to reorder or categorize them; entire categories can also be dragged. Use **Ctrl/Shift+click** to multi-select tabs for batch drag-and-drop.
+4. **Drag & Drop**: Drag tabs to reorder or categorize them; entire categories can also be dragged. Use **Ctrl/Shift+click** to multi-select tabs for batch drag-and-drop. In Zotero 11 multi-window mode, tabs, library tabs, and entire categories can also be dragged between windows.
 
 5. **Save & Import Categories**: Save frequently used categories locally and import them with one click when needed.
 
@@ -121,7 +121,18 @@ Keep your reading workspace consistent across devices by syncing a configuration
 
 The sync folder contains `BVT-vertical-tabs-sync.json` and the `Tab preview figs` image folder. Sync the entire folder. File transfer between devices is handled by your cloud-drive client, so sync speed depends on that service.
 
-## 8️⃣ Preferences
+## 8️⃣ Zotero 11 Multi-Window & Library Tabs
+
+In Zotero 11, the vertical sidebar is split into an upper **Library Tabs** area and a lower **Normal Tabs** area.
+
+- **Open Libraries as Tabs**: Drag a collection folder into the **Library Tabs** area, or right-click a collection and choose **"Open in New Tab"**, to open it as a library tab.
+- **Manage Library Tabs**: Reorder library tabs in the sidebar or move them between windows.
+- **Add to New Window**: Tabs, library tabs, and categories can be sent to a new window from their right-click menus (**"Add to New Window"**).
+- **Drag Across Windows**: Drag tabs, library tabs, and entire categories between Zotero windows, with a smoother and more intuitive drag experience in the sidebar.
+- **Restore Windows Closed with ×**: Zotero does not restore windows closed with the × button on the next launch. Turn on **Restore manually closed windows on Zotero restart** in Preferences (on by default) so those windows and their tabs are restored when Zotero starts again.
+- **Dissolve Window Permanently**: To close a window so it is never restored, use **More → Dissolve Window**. To require a confirmation prompt first, turn on **Show confirmation before dissolving a window** in Preferences. **Dissolve All Saved Windows** in Preferences permanently closes all saved windows except the last active one.
+
+## 9️⃣ Preferences
 
 The plugin provides the following preferences (`Edit` → `Preferences` → `Better Vertical Tabs`):
 
@@ -133,6 +144,10 @@ The plugin provides the following preferences (`Edit` → `Preferences` → `Bet
 - **PDF Reader Highlight Indicator**: Show a green indicator bar on tabs with an open PDF reader; can be disabled.
 - **Auto-Close Idle Readers**: When enabled, PDF readers idle for more than X minutes are automatically closed.
 - **Auto-Close Idle Tabs**: When enabled, tabs idle for more than X days are automatically closed; disabled by default.
+- **Hide Native Tab Bar**: Hide Zotero's native horizontal tab bar; enabled by default. You can show it again from this preference.
+- **Restore manually closed windows on Zotero restart**: Enabled by default. Restores windows closed with × the next time Zotero starts.
+- **Show confirmation before dissolving a window**: Show a confirmation prompt before permanently closing the current window with "More → Dissolve Window".
+- **Dissolve All Saved Windows**: Permanently close all saved windows except the last active one.
 
 ---
 
@@ -148,7 +163,7 @@ The plugin provides the following preferences (`Edit` → `Preferences` → `Bet
 
 # ⚠️ Known Issues
 
-1. Currently, VT only synchronizes tab order from the Zotero native tab bar in one direction: dragging tabs in the native tab bar will not sync their order to VT, which may cause inconsistencies. It is recommended to manage tab order using VT, or use "More → Hide Native Tabs" to show only the vertical tab bar.
+1. Currently, VT only synchronizes tab order from the Zotero native tab bar in one direction: dragging tabs in the native tab bar will not sync their order to VT, which may cause inconsistencies. It is recommended to manage tab order using VT, or enable **Hide Native Tab Bar** in Preferences to show only the vertical tab bar.
 
 ---
 

@@ -84,7 +84,7 @@ export function arrowIcon(): string {
  * Uses `currentColor` so the button's CSS `color` drives light/dark theming.
  */
 export function moreIcon(): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.8 8 2.6l5 4.2"/><path d="M3 9.2 8 13.4l5-4.2"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.8 8 2.6l5 4.2"/><path d="M3 9.2 8 13.4l5-4.2"/></svg>`;
 }
 
 /** Tab-bar glyph used by the "hide/show native tabs" more-menu entry. */

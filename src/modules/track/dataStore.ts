@@ -5,9 +5,12 @@ const DATA_VERSION = 3;
 const DATA_FILE_NAME = `BVT-vertical-tabs.json`;
 let _dataWriteQueue: Promise<void> = Promise.resolve();
 
-function enqueueDataWrite(write: () => Promise<void>): Promise<void> {
+function enqueueDataWrite<T>(write: () => Promise<T>): Promise<T> {
   const pending = _dataWriteQueue.then(write);
-  _dataWriteQueue = pending.catch(() => {});
+  _dataWriteQueue = pending.then(
+    () => undefined,
+    () => undefined,
+  );
   return pending;
 }
 
@@ -48,6 +51,8 @@ export interface PersistedWindowRecord {
    * of guessing by item overlap.
    */
   sessionIndex?: number;
+  /** Stable cross-device sync identity for this window (survives restarts). */
+  syncWindowId?: string;
   data: VerticalTabsData;
 }
 
@@ -58,6 +63,8 @@ export interface ClosedWindowEntry {
   processID?: number;
   /** Runtime windowID whose layout record belongs to this window. */
   recordWindowID?: string;
+  /** Cross-device sync identity to restore when this window is reopened. */
+  syncWindowId?: string;
   /** ZoteroPane.getState() snapshot used with Zotero.openMainWindow(). */
   sessionState: Record<string, any>;
   /** Sidebar layout snapshot (categories/order/colors) at close time. */
@@ -229,6 +236,9 @@ async function readData(): Promise<PersistedVerticalTabsData> {
             ...(typeof entry.sessionIndex === "number"
               ? { sessionIndex: entry.sessionIndex }
               : {}),
+            ...(typeof entry.syncWindowId === "string" && entry.syncWindowId
+              ? { syncWindowId: entry.syncWindowId }
+              : {}),
             data: migrateDataObject(entry.data),
           }))
       : [];
@@ -252,6 +262,9 @@ async function readData(): Promise<PersistedVerticalTabsData> {
               : {}),
             ...(typeof entry.recordWindowID === "string" && entry.recordWindowID
               ? { recordWindowID: entry.recordWindowID }
+              : {}),
+            ...(typeof entry.syncWindowId === "string" && entry.syncWindowId
+              ? { syncWindowId: entry.syncWindowId }
               : {}),
             sessionState: entry.sessionState,
             ...(entry.layoutData && typeof entry.layoutData === "object"
@@ -290,6 +303,7 @@ export function saveWindowData(
   data: VerticalTabsData,
   sessionIndex?: number,
   sourceRecordWindowID?: string,
+  syncWindowId?: string,
 ): Promise<void> {
   return enqueueDataWrite(async () => {
     const current = await readData();
@@ -304,11 +318,13 @@ export function saveWindowData(
       sessionIndex ??
       priorRecord?.sessionIndex ??
       findCurrentSessionOrderByWindowID(windowID);
+    const resolvedSyncWindowId = syncWindowId ?? priorRecord?.syncWindowId;
     const nextRecord: PersistedWindowRecord = {
       windowID,
       ...(typeof resolvedSessionIndex === "number"
         ? { sessionIndex: resolvedSessionIndex }
         : {}),
+      ...(resolvedSyncWindowId ? { syncWindowId: resolvedSyncWindowId } : {}),
       data,
     };
     if (sourceIdx >= 0 && sourceIdx !== idx) {
@@ -441,6 +457,23 @@ export function deleteWindowLayoutRecords(
   });
 }
 
+/**
+ * Keep only the given live window records and drop every queued closed-window
+ * restore entry ("删除所有保存的窗口"). Top-level legacy fields are preserved.
+ */
+export function clearSavedWindowsExcept(
+  keepRecordIDs: string[],
+): Promise<void> {
+  const keep = new Set(keepRecordIDs.filter(Boolean));
+  return enqueueDataWrite(async () => {
+    const current = await readData();
+    const windows = (current.windows ?? []).filter((r) =>
+      keep.has(r.windowID),
+    );
+    await writeData({ ...current, windows, closedWindows: [] });
+  });
+}
+
 function findCurrentSessionOrderByWindowID(
   windowID: string,
 ): number | undefined {
@@ -502,7 +535,7 @@ export function syncWindowSessionOrder(): Promise<void> {
   });
 }
 
-async function writeData(data: VerticalTabsData): Promise<void> {
+async function writeData(data: PersistedVerticalTabsData): Promise<void> {
   const path = getDataFilePath();
   try {
     // Compact JSON: the file is rewritten on every persist/lastReadTimes

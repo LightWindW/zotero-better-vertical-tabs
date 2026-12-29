@@ -620,7 +620,11 @@ export function createItemElement(
     finishFloatDrag(doc, dropPending ? "land" : "cancel", () =>
       flushDeferredRender(doc),
     );
-    if (dropPending) flushDeferredRender(doc);
+    // Do NOT flushDeferredRender immediately on drop: item LAND holds renders
+    // across the flight and already rendered committed data synchronously
+    // inside finishFloatDrag; replaying renders mid-flight rebuilt the DOM at
+    // its old order and caused the "land → snap back to origin → jump to target"
+    // flicker.
   });
 
   // Click to switch to this tab — unless a selection modifier is held:

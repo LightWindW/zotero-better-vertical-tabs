@@ -22,10 +22,12 @@ const SESSION_FOCUS_HOOKED_KEY = Symbol.for("bvt-vt-session-focus-hooked");
 const DISSOLVE_WINDOW_KEY = Symbol.for("bvt-vt-dissolve-window");
 const DISSOLVE_DOC_KEY = Symbol.for("bvt-vt-dissolve-doc");
 const CLAIMED_RECORD_ID_KEY = Symbol.for("bvt-vt-doc-claimed-record-id");
+const SYNC_WINDOW_ID_KEY = Symbol.for("bvt-vt-doc-sync-window-id");
 
 /** Custom non-session args attached by BVT when reopening a closed window. */
 const RESTORED_LAYOUT_ARG = "__bvtLayoutData";
 const SOURCE_RECORD_ARG = "__bvtSourceRecordWindowID";
+const SYNC_WINDOW_ARG = "__bvtSyncWindowId";
 
 let _startupSessionPanes: any[] | null = null;
 let _sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -45,7 +47,7 @@ function getStartupSessionPanes(): any[] {
   } else {
     _startupSessionPanes = [];
   }
-  return _startupSessionPanes;
+  return _startupSessionPanes ?? [];
 }
 
 function getMainWindowsSafe(): Window[] {
@@ -77,10 +79,45 @@ export function getWindowRestoredSourceRecordID(win: Window): string | undefined
   return typeof value === "string" && value ? value : undefined;
 }
 
+/** Stable cross-device identity for a main window's sidebar layout. */
+export function getDocSyncWindowId(doc: Document): string | undefined {
+  const value = (doc as any)[SYNC_WINDOW_ID_KEY];
+  return typeof value === "string" && value ? value : undefined;
+}
+
+export function setDocSyncWindowId(
+  doc: Document,
+  syncWindowId: string | undefined,
+): void {
+  if (syncWindowId) (doc as any)[SYNC_WINDOW_ID_KEY] = syncWindowId;
+  else delete (doc as any)[SYNC_WINDOW_ID_KEY];
+}
+
+export function getOrCreateDocSyncWindowId(doc: Document): string {
+  const existing = getDocSyncWindowId(doc);
+  if (existing) return existing;
+  let id = "";
+  try {
+    id = crypto.randomUUID();
+  } catch {
+    id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+  setDocSyncWindowId(doc, id);
+  return id;
+}
+
+export function getWindowRestoredSyncWindowId(
+  win: Window,
+): string | undefined {
+  const value = getSessionStateArg(win)[SYNC_WINDOW_ARG];
+  return typeof value === "string" && value ? value : undefined;
+}
+
 export function buildClosedWindowOpenSessionState(
   sessionState: any,
   layoutData: unknown,
   sourceRecordWindowID?: string,
+  syncWindowId?: string,
 ): Record<string, any> | null {
   try {
     const cloned = JSON.parse(JSON.stringify(sessionState));
@@ -90,16 +127,67 @@ export function buildClosedWindowOpenSessionState(
     if (sourceRecordWindowID) {
       cloned[SOURCE_RECORD_ARG] = sourceRecordWindowID;
     }
+    if (syncWindowId) {
+      cloned[SYNC_WINDOW_ARG] = syncWindowId;
+    }
     return cloned;
   } catch {
     return null;
   }
 }
 
+const CLOSING_WINDOW_DOC_KEY = Symbol.for("bvt-vt-window-closing-doc");
+
+/**
+ * Mark a document as belonging to a window that is closing/unloading (either
+ * dissolved or closed via native ×). From this point on BVT renderers and
+ * scheduled callbacks must NOT write to its DOM: Gecko has started tearing
+ * down its nsDocument (releasing NodeInfoManager), and React's async
+ * dangerouslySetInnerHTML / innerHTML updates on a dying XML document cause a
+ * native xul.dll access violation.
+ */
+const _closingDocs = new WeakSet<object>();
+
+function unwrapDoc(doc: Document): object {
+  try {
+    const cu = (globalThis as any).Components?.utils;
+    if (cu?.waiveXrays) return cu.waiveXrays(doc) as object;
+  } catch {
+    // Fall back to the reference we already have.
+  }
+  return doc as unknown as object;
+}
+
+export function markDocWindowClosing(doc: Document): void {
+  if (!doc) return;
+  (doc as any)[CLOSING_WINDOW_DOC_KEY] = true;
+  _closingDocs.add(unwrapDoc(doc));
+  try {
+    const real = (globalThis as any).Components?.utils?.waiveXrays?.(doc);
+    if (real && real !== unwrapDoc(doc)) _closingDocs.add(real);
+  } catch {
+    // Ignore.
+  }
+}
+
+export function isDocWindowClosing(doc: Document | null | undefined): boolean {
+  if (!doc) return true;
+  if ((doc as any)[CLOSING_WINDOW_DOC_KEY] === true) return true;
+  if (_closingDocs.has(unwrapDoc(doc))) return true;
+  try {
+    return doc.defaultView?.closed === true;
+  } catch {
+    return true;
+  }
+}
+
 /** Permanently mark a window as dissolving: never record or re-save its layout. */
 export function markWindowDissolving(win: Window): void {
   (win as any)[DISSOLVE_WINDOW_KEY] = true;
-  if (win.document) (win.document as any)[DISSOLVE_DOC_KEY] = true;
+  if (win.document) {
+    (win.document as any)[DISSOLVE_DOC_KEY] = true;
+    markDocWindowClosing(win.document);
+  }
 }
 
 export function isWindowDissolving(win: Window): boolean {

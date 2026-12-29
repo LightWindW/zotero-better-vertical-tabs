@@ -478,16 +478,27 @@ export function initLibraryTabsSection(doc: Document): void {
 }
 
 /** Remove the section and release the observers/notifier for this window. */
-export function destroyLibraryTabsSection(doc: Document): void {
+export function destroyLibraryTabsSection(
+  doc: Document,
+  removeDom = true,
+): void {
   const state = (doc as any)[FRAME_STATE_KEY] as FrameState | undefined;
   if (state?.rafId !== null && state?.rafId !== undefined) {
-    doc.defaultView?.cancelAnimationFrame(state.rafId);
+    try {
+      doc.defaultView?.cancelAnimationFrame(state.rafId);
+    } catch {
+      // Window may already be gone.
+    }
   }
   delete (doc as any)[FRAME_STATE_KEY];
   delete (doc as any)[SYNCED_ONCE_KEY];
   delete (doc as any)[ROW_EXPAND_SUPPRESS_KEY];
   destroyLibraryTabsBarObserver(doc);
-  getLibraryBlock(doc)?.remove();
+  // On window close the whole DOM is discarded by Gecko; do NOT remove nodes
+  // from a tearing-down document (avoids layout/mutation churn during unload).
+  if (removeDom) {
+    getLibraryBlock(doc)?.remove();
+  }
   initializedDocs.delete(doc);
   if (initializedDocs.size === 0 && _notifierID) {
     Zotero.Notifier.unregisterObserver(_notifierID);

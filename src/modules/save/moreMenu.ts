@@ -174,8 +174,14 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
 
   let tooltipEl: HTMLElement | null = null;
   const removeTooltip = () => {
-    tooltipEl?.remove();
+    const tip = tooltipEl;
     tooltipEl = null;
+    if (!tip) return;
+    tip.style.opacity = "0";
+    tip.style.transform = "translateY(-2px)";
+    setTimeout(() => {
+      tip.remove();
+    }, 180);
   };
   const showTooltip = (text: string, anchor: HTMLElement) => {
     removeTooltip();
@@ -198,6 +204,9 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
       background: ${dark ? "#3a3a3a" : "#2f2f2f"};
       color: #f5f5f5;
       box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+      opacity: 0;
+      transform: translateY(-2px);
+      transition: opacity 160ms ease-out, transform 160ms ease-out;
     `;
     const r = anchor.getBoundingClientRect();
     doc.documentElement?.appendChild(tip);
@@ -209,6 +218,17 @@ export function showMoreMenu(doc: Document, anchorEl: HTMLElement): void {
     tip.style.left = `${left}px`;
     tip.style.top = `${top}px`;
     tooltipEl = tip;
+    const view = doc.defaultView;
+    const runEnter = () => {
+      if (tooltipEl !== tip || !tip.isConnected) return;
+      tip.style.opacity = "1";
+      tip.style.transform = "translateY(0)";
+    };
+    if (view?.requestAnimationFrame) {
+      view.requestAnimationFrame(() => view.requestAnimationFrame(runEnter));
+    } else {
+      setTimeout(runEnter, 20);
+    }
   };
 
   for (const item of items) {

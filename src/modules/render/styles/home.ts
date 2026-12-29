@@ -258,9 +258,37 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
     }
 
-    #${SIDEBAR_ID} .vertical-tabs-home-btn.active:hover {
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.active:hover,
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.active.vt-sidebar-row-hover {
       background: #fff;
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+    }
+
+    /* Context-menu hover lock: keep the source library row / category header
+       highlighted and suppress native :hover on every other row/header until
+       the next click. */
+    #${SIDEBAR_ID} .vertical-tabs-home-btn.vt-sidebar-row-hover:not(.active),
+    #${SIDEBAR_ID} .vertical-tabs-category-header.vt-sidebar-row-hover {
+      background: var(--material-hover, rgba(0, 0, 0, 0.04));
+    }
+
+    #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-home-btn:hover:not(.vt-sidebar-row-hover) {
+      background: #F2F2F2;
+      box-shadow: none;
+    }
+
+    #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-category-header:hover:not(.vt-sidebar-row-hover) {
+      background: transparent;
+      box-shadow: none;
+    }
+
+    #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-home-btn.active:hover:not(.vt-sidebar-row-hover) {
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+
+    #${SIDEBAR_ID}.vt-hover-locked .vertical-tabs-home-btn:hover:not(.vt-sidebar-row-hover) .vertical-tabs-item-close {
+      opacity: 0;
     }
 
     #${SIDEBAR_ID} .vertical-tabs-home-btn-icon {

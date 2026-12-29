@@ -38,13 +38,17 @@ import { getDraggedTabId } from "./itemDragState";
 import {
   clearAllDropVisuals,
   getActiveLibraryDragTabId,
+  isExternalItemDrag,
   isInternalVtDrag,
   isLibraryTabDrag,
 } from "./dropTarget";
 import { clearCategoryPreview } from "./categoryPreview";
 import { clearItemShiftPreview } from "./dropPreview";
 import { clearAllItemDropIndicators } from "./dropZoneIndicator";
-import { prepareExternalDropData } from "./externalDropPrepare";
+import {
+  prepareExternalDropData,
+  resolveDraggedItemsFromDataTransfer,
+} from "./externalDropPrepare";
 
 const ZONE_CLASS = "vertical-tabs-new-category-zone";
 const INNER_CLASS = "vertical-tabs-new-category-inner";
@@ -95,6 +99,29 @@ export function isNewCategoryZonePointer(
   const container = getCategoriesContainer(doc);
   if (!container) return false;
   return clientY <= container.getBoundingClientRect().top + HIDDEN_STRIP_PX;
+}
+
+export function isNewCategoryZoneVisible(doc: Document): boolean {
+  return !!peekState(doc)?.visible;
+}
+
+/**
+ * Show/hide the quick-create-category zone for a cross-window item drag (where
+ * B's local sidebar `dragover` handlers are intentionally shielded so they do
+ * not run with A's tab ids). Returns the resulting visibility.
+ */
+export function setNewCategoryZoneVisibleForCrossWindow(
+  doc: Document,
+  visible: boolean,
+): boolean {
+  const state = peekState(doc);
+  if (!state) return false;
+  if (visible) {
+    if (!state.visible) showZone(doc, state);
+  } else if (state.visible) {
+    hideZone(doc, state);
+  }
+  return state.visible;
 }
 
 function cancelZoneTimeout(doc: Document, state: NewCategoryDropState): void {
@@ -188,13 +215,23 @@ async function onZoneDrop(doc: Document, e: DragEvent): Promise<void> {
   const dragData = e.dataTransfer?.getData("text/plain") || "";
   const isItemDrag = internal && !!dragData && !dragData.startsWith("cat:");
 
+  let externalItems: Zotero.Item[] | undefined;
   if (internal) {
     if (!isItemDrag) return; // category reorder drag: not a target
     e.preventDefault();
     e.stopPropagation();
   } else {
-    // External drop: allow it, but let the event bubble to mainPaneDrop's
-    // sidebar listener so its drag state resets via the target=none path.
+    // External drop: only item-tree drags can become normal-tab categories
+    // (library/collection drags belong exclusively to the library-tabs area).
+    if (!isExternalItemDrag(e.dataTransfer)) return;
+    // Resolve dragged items SYNCHRONOUSLY before awaiting the naming dialog —
+    // dataTransfer.getData() returns "" once the drop handler yields (and for
+    // cross-window drags the source window's selection is never on B's pane).
+    externalItems =
+      resolveDraggedItemsFromDataTransfer(e.dataTransfer) ?? undefined;
+    if (!externalItems?.length) return;
+    // Allow the event to bubble to mainPaneDrop's sidebar listener, which
+    // ignores zone drops but resets its external drag state.
     e.preventDefault();
   }
 
@@ -236,7 +273,7 @@ async function onZoneDrop(doc: Document, e: DragEvent): Promise<void> {
 
   // External library items: open them as lazy tabs and insert into the new
   // top category via the existing external-items-dropped pipeline.
-  const prepared = await prepareExternalDropData(doc);
+  const prepared = await prepareExternalDropData(doc, externalItems);
   if (!prepared) return;
   const created = addCategoryAtTop(prepared.currentData, name);
   const data = insertItemsIntoCategoryAt(
@@ -270,6 +307,12 @@ function handleSidebarDragOver(doc: Document, e: DragEvent): void {
   const draggedTabId = internal ? getDraggedTabId(doc) : null;
   // Category reorder drags never trigger the zone.
   if (internal && !draggedTabId) return;
+  // External non-item drags (files, text, etc.) never trigger the zone either.
+  if (!internal && !isExternalItemDrag(e.dataTransfer)) {
+    const prev = peekState(doc);
+    if (prev?.visible) hideZone(doc, prev);
+    return;
+  }
 
   const state = peekState(doc);
   if (!state) return;

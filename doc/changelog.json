@@ -1,6 +1,48 @@
 {
   "versions": [
     {
+      "version": "1.3.00",
+      "date": "2026-12-29",
+      "entries": [
+        {
+          "type": "new",
+          "zh": "适配 Zotero 11 文献库标签：侧边栏分为上方的「文献库标签区」与下方的「普通标签区」。将分类文件夹拖到文献库标签区，或右键选择「在新标签页中打开」，即可创建新的文献库标签；文献库标签支持调整顺序及跨窗口移动。",
+          "en": "Added support for Zotero 11 library tabs: the sidebar is now split into a Library Tabs area at the top and a Normal Tabs area below. Drag a collection folder onto the Library Tabs area, or choose \"Open in New Tab\" from its context menu, to create a library tab; library tabs can be reordered and moved between windows.",
+          "es": "Se ha añadido compatibilidad con las pestañas de biblioteca de Zotero 11: la barra lateral se divide ahora en un área de Pestañas de biblioteca arriba y un área de Pestañas normales abajo. Arrastra una carpeta de colección al área de Pestañas de biblioteca o elige «Abrir en una nueva pestaña» en su menú contextual para crear una pestaña de biblioteca; las pestañas de biblioteca se pueden reordenar y mover entre ventanas."
+        },
+        {
+          "type": "new",
+          "zh": "适配 Zotero 11 多窗口模式：新增「重启 Zotero 时恢复手动关闭的窗口」功能（默认开启），可在启动时恢复上次退出前手动关闭的窗口；如需彻底关闭窗口不再恢复，可在侧边栏搜索框的「更多」菜单中使用「解散本窗口」。",
+          "en": "Zotero 11 multi-window support: windows closed manually can now be restored on the next Zotero restart (enabled by default). To close a window permanently, use More → Dissolve Window from the sidebar search box.",
+          "es": "Compatibilidad con el modo de múltiples ventanas de Zotero 11: las ventanas cerradas manualmente ahora pueden restaurarse al reiniciar Zotero (activado por defecto). Para cerrar una ventana de forma permanente, usa Más → Disolver ventana en el cuadro de búsqueda de la barra lateral."
+        },
+        {
+          "type": "new",
+          "zh": "右键菜单新增「添加到新窗口」：标签、文献库标签和分类均可通过右键菜单在新窗口中打开，并支持在多个窗口之间拖拽标签、文献库标签和整个分类。",
+          "en": "Added \"Add to New Window\" to the context menus of tabs, library tabs and categories, and you can now drag tabs, library tabs and entire categories between windows.",
+          "es": "Se ha añadido «Añadir a una nueva ventana» a los menús contextuales de pestañas, pestañas de biblioteca y categorías, y ahora puedes arrastrar pestañas, pestañas de biblioteca y categorías completas entre ventanas."
+        },
+        {
+          "type": "optimize",
+          "zh": "全新的垂直侧边栏拖拽体验：拖拽更直观、顺滑、流畅。",
+          "en": "A completely redesigned drag-and-drop experience for the vertical sidebar: dragging is now more intuitive, smooth and fluid.",
+          "es": "Una experiencia de arrastrar y soltar completamente renovada en la barra lateral vertical: arrastrar es ahora más intuitivo, fluido y suave."
+        },
+        {
+          "type": "optimize",
+          "zh": "当垂直标签栏过宽导致右侧面板工具栏被遮挡时，会自动折叠右侧面板",
+          "en": "When the vertical tab bar is too wide and obscures the toolbar of the right pane, the right pane collapses automatically.",
+          "es": "Cuando la barra de pestañas vertical es demasiado ancha y oculta la barra de herramientas del panel derecho, el panel derecho se contrae automáticamente."
+        },
+        {
+          "type": "optimize",
+          "zh": "默认隐藏原生标签栏：可在首选项中重新显示原生标签栏。",
+          "en": "The native tab bar is now hidden by default; you can show it again in Preferences.",
+          "es": "La barra de pestañas nativa ahora está oculta de forma predeterminada; puedes volver a mostrarla en Preferencias."
+        }
+      ]
+    },
+    {
       "version": "1.2.80",
       "date": "2026-12-09",
       "entries": [

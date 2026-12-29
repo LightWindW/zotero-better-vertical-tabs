@@ -235,7 +235,7 @@ export function setWrapperAndSplitter(
     splitter.style.display = "none";
     setupWidthObserver(doc, wrapper);
   } else {
-    const stripWidth = getCollapsedStripWidth();
+    const stripWidth = getCollapsedStripWidth(doc);
     wrapper.style.width = `${stripWidth}px`;
     wrapper.style.minWidth = `${stripWidth}px`;
     wrapper.style.maxWidth = `${stripWidth}px`;

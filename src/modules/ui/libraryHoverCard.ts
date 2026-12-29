@@ -59,6 +59,9 @@ function shouldShow(doc: Document): boolean {
   ) {
     return false;
   }
+  if (sidebar.classList.contains("vt-hover-locked")) {
+    return false;
+  }
   return true;
 }
 

@@ -25,13 +25,30 @@ export function getActiveLibraryDragTabId(doc: Document): string | null {
 }
 /** Native Zotero 11 tab-bar drag MIME types (library or item tabs). */
 const NATIVE_TAB_TRANSFER_TYPES = ["zotero/tab", "zotero/pinned-tab"];
+/** Native collection-tree drags handled exclusively by libraryTabDrop. */
+const LIBRARY_SECTION_COLLECTION_TYPES = [
+  "zotero/collection",
+  "zotero/search",
+];
+/** MIME written by Zotero's item tree (comma-separated item ids). */
+export const ZOTERO_ITEM_TRANSFER_TYPE = "zotero/item";
 
 /** True for a library-level row dragged from the main-pane collection tree. */
 export function isLibraryEntryDrag(dataTransfer: DataTransfer | null): boolean {
   return dataTransfer?.types?.includes(LIBRARY_ENTRY_TRANSFER_TYPE) ?? false;
 }
 
-/** True for a VT library-tab drag or a native Zotero tab-bar drag. */
+/** True for item(s) dragged from Zotero's main-pane item tree (incl. cross-window). */
+export function isExternalItemDrag(dataTransfer: DataTransfer | null): boolean {
+  return dataTransfer?.types?.includes(ZOTERO_ITEM_TRANSFER_TYPE) ?? false;
+}
+
+/**
+ * True for drags owned exclusively by the upper library-tabs section: VT
+ * library tabs, native tab-bar drags, library-level rows, and collections /
+ * saved searches. These never preview or drop in the normal-tab area or the
+ * "New Category" zone.
+ */
 export function isLibraryTabDrag(dataTransfer: DataTransfer | null): boolean {
   const types = dataTransfer?.types;
   if (!types) return false;
@@ -39,7 +56,8 @@ export function isLibraryTabDrag(dataTransfer: DataTransfer | null): boolean {
   return (
     list.includes(LIBRARY_TRANSFER_TYPE) ||
     list.includes(LIBRARY_ENTRY_TRANSFER_TYPE) ||
-    list.some((type) => NATIVE_TAB_TRANSFER_TYPES.includes(type))
+    list.some((type) => NATIVE_TAB_TRANSFER_TYPES.includes(type)) ||
+    list.some((type) => LIBRARY_SECTION_COLLECTION_TYPES.includes(type))
   );
 }
 

@@ -18,6 +18,12 @@ function initZToolkit(_ztoolkit: ReturnType<typeof createZToolkit>) {
   // off, including development builds.
   _ztoolkit.UI.basicOptions.ui.enableElementJSONLog = false;
   _ztoolkit.UI.basicOptions.ui.enableElementDOMLog = false;
+  // Never let ztoolkit keep a global registry of created DOM elements to
+  // .remove() on unregisterAll(): the toolkit instance is shared across all
+  // main windows, so calling unregisterAll() when one window closes used to
+  // wipe out the other windows' sidebars (created via UI.createElement).
+  // Element lifetimes are managed per-window by destroySidebar()/teardown.
+  _ztoolkit.UI.basicOptions.ui.enableElementRecord = false;
   // Getting basicOptions.debug will load global modules like the debug bridge.
   // since we want to deprecate it, should avoid using it unless necessary.
   // _ztoolkit.basicOptions.debug.disableDebugBridgePassword =

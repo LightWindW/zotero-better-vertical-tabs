@@ -1,4 +1,40 @@
 {
+  "2. 适配**Zotero 11 多窗口模式**，新增**重启Zotero时恢复手动关闭窗口**功能。": {
+    "en": "1. Added **Zotero 11 multi-window mode** support and a new **Restore manually closed windows when restarting Zotero** feature.",
+    "es": "1. Añadido el **modo de múltiples ventanas de Zotero 11** y una nueva función para **restaurar las ventanas cerradas manualmente al reiniciar Zotero**."
+  },
+  "Zotero 11引入了多窗口模式，可以在不同窗口阅读和管理文献。不过Zotero判定按×关闭的窗口不参与下次启动恢复，这样很容易丢失已经打开的标签，因为关闭Zotero的习惯就是按×关闭。": {
+    "en": "Zotero 11 introduced multi-window mode, letting you read and manage items across different windows. However, windows closed with the × button are not restored on the next launch, which makes it easy to lose open tabs since closing Zotero with × is the usual habit.",
+    "es": "Zotero 11 introdujo el modo de múltiples ventanas, que permite leer y gestionar elementos en distintas ventanas. Sin embargo, las ventanas cerradas con el botón × no se restauran al siguiente inicio, por lo que es fácil perder pestañas abiertas, ya que cerrar Zotero con × es lo habitual."
+  },
+  "本插件在首选项内新增了**重启Zotero时恢复手动关闭窗口**功能，默认开启，在Zotero启动时，会恢复上次退出时手动关闭的窗口，避免丢失标签。如果要彻底关闭该窗口不再恢复，请使用垂直侧边栏搜索框“更多”-“解散本窗口”。": {
+    "en": "The plugin adds a **Restore manually closed windows when restarting Zotero** option in Preferences, enabled by default. When Zotero starts, it restores the windows you manually closed before the last exit so you do not lose tabs. To close a window permanently so it will not be restored, use More → Dissolve Window from the vertical sidebar search box.",
+    "es": "El complemento añade la opción **Restaurar las ventanas cerradas manualmente al reiniciar Zotero** en Preferencias, activada de forma predeterminada. Al iniciar Zotero, se restauran las ventanas que cerraste manualmente antes de la última salida para no perder pestañas. Para cerrar una ventana de forma permanente y que no se restaure, usa Más → Disolver ventana en el cuadro de búsqueda de la barra lateral vertical."
+  },
+  "分类、文献库标签、分类右键菜单新增在添加到新窗口功能。": {
+    "en": "The tab, library tab, and category context menus now include an **Add to New Window** action.",
+    "es": "Los menús contextuales de pestañas, pestañas de biblioteca y categorías ahora incluyen la acción **Añadir a una nueva ventana**."
+  },
+  "多窗口之间支持跨窗口拖拽标签、文献库标签、整个分类。": {
+    "en": "Tabs, library tabs, and entire categories can be dragged between windows.",
+    "es": "Las pestañas, pestañas de biblioteca y categorías completas se pueden arrastrar entre ventanas."
+  },
+  "1. 适配**Zotero 11 文献库作为标签打开**新功能.": {
+    "en": "2. Support for Zotero's new feature of opening libraries as tabs.",
+    "es": "2. Compatibilidad con la nueva función de Zotero de abrir bibliotecas como pestañas."
+  },
+  "现在垂直侧边栏分为上下两个区域：“文献库标签区”和“普通标签区”。将某个文献分类文件夹拖到上方的“文献库标签区”或者右键“在新标签页中打开”即可创建新文献库标签。": {
+    "en": "The vertical sidebar is now divided into two areas: the “Library Tabs” area and the “Normal Tabs” area. Drag a collection folder to the “Library Tabs” area at the top, or right-click and choose “Open in New Tab”, to create a new library tab.",
+    "es": "La barra lateral vertical ahora se divide en dos áreas: «Pestañas de biblioteca» y «Pestañas normales». Arrastra una carpeta de colección al área «Pestañas de biblioteca» de la parte superior, o haz clic derecho y elige «Abrir en nueva pestaña», para crear una nueva pestaña de biblioteca."
+  },
+  "文献库标签侧边栏支持调整顺序或者在多窗口之间移动。": {
+    "en": "Library tabs in the sidebar can be reordered or moved between windows.",
+    "es": "Las pestañas de biblioteca de la barra lateral se pueden reordenar o mover entre ventanas."
+  },
+  "3. 全新的垂直侧边栏**拖拽体验**。拖拽体验更直观，更丝滑，更流畅。": {
+    "en": "3. A brand-new **drag-and-drop experience** for the vertical sidebar — more intuitive, smoother, and more fluid.",
+    "es": "3. Una experiencia de **arrastrar y soltar** completamente nueva en la barra lateral vertical: más intuitiva, fluida y ágil."
+  },
   "1. 新增**多设备标签同步**功能，可在插件首选项 → 跨设备同步中开启。开启后，多个设备间的标签、分类与已保存的分类均可保持同步。": {
     "en": "1. Added **cross-device tab synchronization**. Enable it under Preferences → Cross-device sync. Once enabled, tabs, categories, and saved categories stay in sync across devices.",
     "es": "1. Añadida la **sincronización de pestañas entre dispositivos**. Actívala en Preferencias → Sincronización entre dispositivos. Una vez activada, las pestañas, categorías y categorías guardadas se mantienen sincronizadas entre dispositivos."
@@ -19,7 +55,7 @@
     "en": "Note: this feature is in beta — feedback is welcome if you run into problems. If you do not need it, you can hide the cloud icon to the right of the search box. The feature is off by default.",
     "es": "Nota: esta función está en fase beta; si tienes problemas, tus comentarios son bienvenidos. Si no la necesitas, puedes ocultar el icono de nube a la derecha del cuadro de búsqueda. La función está desactivada de forma predeterminada."
   },
-  "2. 优化垂直侧边栏的拖拽体验：非自动展开模式下，折叠状态的侧边栏可以直接拖拽展开，松手后保持 pin 状态；也可以在 pin 状态下将侧边栏拖窄直至折叠。折叠/展开侧边栏无需再点击 pin 图标。": {
+  "2. 优化**垂直标签栏的拖拽体验**：非自动展开模式下，折叠状态的侧边栏可以直接拖拽展开，松手后保持 pin 状态；也可以在 pin 状态下将侧边栏拖窄直至折叠。折叠/展开侧边栏无需再点击 pin 图标。": {
     "en": "2. Improved the drag experience of the vertical sidebar: in non-auto-expand mode, drag a collapsed sidebar to expand it and it stays pinned after you release; while pinned, you can also drag the sidebar narrower until it collapses. No more clicking the pin icon to collapse or expand the sidebar.",
     "es": "2. Mejorada la experiencia de arrastre de la barra lateral vertical: en el modo sin expansión automática, arrastra una barra lateral contraída para expandirla y se mantiene fijada al soltar; mientras está fijada, también puedes arrastrarla para hacerla más estrecha hasta que se contraiga. Ya no necesitas pulsar el icono de pin para contraer o expandir la barra lateral."
   },

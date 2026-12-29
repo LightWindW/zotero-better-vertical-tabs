@@ -58,7 +58,19 @@ const LEAVE_DELAY_MS = 250;
 const EDGE_COLLAPSE_GRACE_MS = 4000;
 const DISPLAY_REFRESH_INTERVAL_MS = 60 * 1000; // 1 minute
 
-export function isPinned(): boolean {
+const DOC_PINNED_KEY = "__vtPinned";
+
+export function setDocPinned(doc: Document, pinned: boolean): void {
+  (doc as any)[DOC_PINNED_KEY] = pinned;
+}
+
+export function isPinned(doc?: Document): boolean {
+  // Pin/collapse is per main window. Uninitialized windows inherit the global
+  // pref as their initial default (also keeps bare isPinned(doc) tests working).
+  if (doc) {
+    const local = (doc as any)[DOC_PINNED_KEY];
+    if (typeof local === "boolean") return local;
+  }
   // `true` = absolute pref name (real branch; prefs.js default + prefs UI).
   return (
     (Zotero.Prefs.get(`${PREF_NAMESPACE}.verticalTabs.pinned`, true) as
@@ -186,9 +198,9 @@ export function resolveFloatingWrapperWidth(
     : collapsedWidth;
 }
 
-export function getCollapsedStripWidth(): number {
+export function getCollapsedStripWidth(doc?: Document): number {
   return resolveCollapsedStripWidth(
-    isPinned(),
+    isPinned(doc),
     isAutoExpandEnabled(),
     isCompactStripEnabled(),
   );
@@ -414,7 +426,7 @@ export function animatePinToggle(
     : wasExpanded
       ? 1
       : 0;
-  const defaultEndWidth = toPinned ? getSavedWidth() : getCollapsedStripWidth();
+  const defaultEndWidth = toPinned ? getSavedWidth() : getCollapsedStripWidth(doc);
   const getEndWidth = options.targetWidth ?? (() => defaultEndWidth);
   const getWrapperEndWidth = options.wrapperTargetWidth ?? getEndWidth;
   const endWidth = getEndWidth();
@@ -427,7 +439,7 @@ export function animatePinToggle(
   );
   const wrapperFrom =
     wrapper.clientWidth ||
-    (toPinned ? getCollapsedStripWidth() : getSavedWidth());
+    (toPinned ? getCollapsedStripWidth(doc) : getSavedWidth());
   const sidebarFrom = wasExpanded
     ? sidebar.offsetWidth || wrapperFrom
     : wrapperFrom;
@@ -662,7 +674,7 @@ export function isExpandAnimating(doc: Document): boolean {
 }
 
 export function expandFloatingSidebar(doc: Document): void {
-  if (isPinned()) return;
+  if (isPinned(doc)) return;
   const sidebar = getSidebar(doc);
   if (!sidebar) return;
 
@@ -770,7 +782,7 @@ function performCollapse(doc: Document): void {
   // plugin icon to display:block instantly. Pin it inline at opacity 0 first,
   // then fade it in over the collapse's tail — mirroring the unpin
   // cross-fade's last 100ms — instead of popping in.
-  const toMinimal = getCollapsedStripWidth() === MINIMAL_STRIP_WIDTH;
+  const toMinimal = getCollapsedStripWidth(doc) === MINIMAL_STRIP_WIDTH;
   const minimalIcon = toMinimal
     ? (sidebar.querySelector(
         ":scope > .vertical-tabs-minimal-icon",
@@ -789,7 +801,7 @@ function performCollapse(doc: Document): void {
 }
 
 export function collapseFloatingSidebar(doc: Document): void {
-  if (isPinned()) return;
+  if (isPinned(doc)) return;
   if (getDocState(doc).resizing) return;
   if (
     isContextMenuOpen(doc) ||
@@ -813,7 +825,7 @@ export function collapseFloatingSidebar(doc: Document): void {
 
 /** Collapse immediately for actions that must remove the expanded sidebar. */
 export function collapseFloatingSidebarNow(doc: Document): void {
-  if (isPinned() || !isFloatingExpanded(doc)) return;
+  if (isPinned(doc) || !isFloatingExpanded(doc)) return;
   performCollapse(doc);
 }
 
@@ -824,7 +836,7 @@ export function collapseFloatingSidebarNow(doc: Document): void {
  * is enabled, the wrapper grows with the hover-expanded sidebar instead.
  */
 export function applyFloatingWrapperPresentation(doc: Document): void {
-  if (isPinned()) return;
+  if (isPinned(doc)) return;
   cancelFloatingWrapperAnimation(doc);
   const target = findOrCreateWrapper(doc);
   if (!target) return;
@@ -836,7 +848,7 @@ export function applyFloatingWrapperPresentation(doc: Document): void {
     isAutoExpandEnabled(),
     isAutoExpandEmbeddedEnabled(),
     getSavedWidth(),
-    getCollapsedStripWidth(),
+    getCollapsedStripWidth(doc),
   );
   wrapper.style.width = `${width}px`;
   wrapper.style.minWidth = `${width}px`;
@@ -849,7 +861,7 @@ export function applyFloatingWrapperPresentation(doc: Document): void {
 
 /** Animate the floating wrapper to match an automatic embedded expansion. */
 function animateFloatingWrapper(doc: Document, expanded: boolean): void {
-  if (isPinned()) return;
+  if (isPinned(doc)) return;
   const target = findOrCreateWrapper(doc);
   const win = doc.defaultView;
   if (!target || !win) return;
@@ -870,9 +882,9 @@ function animateFloatingWrapper(doc: Document, expanded: boolean): void {
     isAutoExpandEnabled(),
     isAutoExpandEmbeddedEnabled(),
     getSavedWidth(),
-    getCollapsedStripWidth(),
+    getCollapsedStripWidth(doc),
   );
-  const startWidth = wrapper.clientWidth || getCollapsedStripWidth();
+  const startWidth = wrapper.clientWidth || getCollapsedStripWidth(doc);
   if (startWidth === targetWidth) {
     applyFloatingWrapperPresentation(doc);
     return;
@@ -919,9 +931,9 @@ export function applyCollapsedStripPresentation(
   const sidebar = getSidebar(doc);
   if (!sidebar) return;
   const minimal =
-    !isPinned() &&
+    !isPinned(doc) &&
     !isFloatingExpanded(doc) &&
-    getCollapsedStripWidth() === MINIMAL_STRIP_WIDTH;
+    getCollapsedStripWidth(doc) === MINIMAL_STRIP_WIDTH;
   sidebar.classList.toggle("vertical-tabs-sidebar-minimal", minimal);
   sidebar.classList.toggle(
     "vertical-tabs-sidebar-embedded-expanded",
@@ -929,7 +941,7 @@ export function applyCollapsedStripPresentation(
       isAutoExpandEnabled() &&
       isAutoExpandEmbeddedEnabled(),
   );
-  if (!isPinned()) {
+  if (!isPinned(doc)) {
     if (
       animateEmbedded &&
       isAutoExpandEnabled() &&

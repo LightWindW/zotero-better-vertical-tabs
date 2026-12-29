@@ -9,6 +9,7 @@ import {
   type TabHeight,
 } from "../modules/render/tabHeight";
 import { clearSavedCategories } from "../modules/save/savedCategoryStore";
+import { promptDeleteAllSavedWindows } from "../modules/track/closedWindowRestore";
 import {
   createDefaultData,
   getDataFilePathForReset,
@@ -200,6 +201,19 @@ function bindPrefEvents() {
       } catch {
         // ignore
       }
+    });
+  }
+
+  const deleteSavedWindowsBtn = addon.data.prefs!.window.document?.getElementById(
+    `${config.addonRef}-delete-saved-windows`,
+  ) as HTMLButtonElement | null;
+  if (deleteSavedWindowsBtn) {
+    deleteSavedWindowsBtn.addEventListener("click", () => {
+      void promptDeleteAllSavedWindows(addon.data.prefs!.window).catch(
+        (error) => {
+          ztoolkit.log("Failed to delete saved windows:", error);
+        },
+      );
     });
   }
 }

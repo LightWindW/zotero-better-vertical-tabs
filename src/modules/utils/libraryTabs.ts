@@ -21,10 +21,11 @@ export function isLibraryTabId(
 }
 
 /**
- * A library tab can be dragged for sidebar reorder when there are at least
- * two library tabs (nothing to reorder with one) and the native tab is
- * movable. Pinned library tabs (including Zotero's default first library tab)
- * ARE draggable; dropping one below unpinned tabs unpins it via setPinned.
+ * A library tab can be dragged only when there are at least two library tabs
+ * in THIS window and the native tab is movable. When only one library tab
+ * remains it must not be draggable at all (not even into another window).
+ * Pinned library tabs ARE draggable when >=2 exist; dropping one below
+ * unpinned tabs unpins it via setPinned.
  */
 export function canDragLibraryTab(
   ztabs: _ZoteroTypes.Zotero_Tabs | undefined,

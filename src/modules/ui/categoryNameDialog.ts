@@ -10,6 +10,7 @@
 
 import { getString } from "../../utils/locale";
 import { setDialogOpen } from "../sidebar/sidebar";
+import { fillDialogSurface } from "./dialogSurface";
 
 export interface CategoryNameDialogOptions {
   /** Used as both the input label and the dialog window title. */
@@ -62,6 +63,7 @@ export async function promptCategoryName(
     .open(options.title);
 
   dialogData.loadCallback = () => {
+    fillDialogSurface(dialog.window.document);
     const input = dialog.window.document.getElementById(
       options.inputId,
     ) as HTMLInputElement | null;

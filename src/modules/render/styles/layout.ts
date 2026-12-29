@@ -111,6 +111,7 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       background: transparent;
       border: none;
       cursor: default;
+      color: #6C6C6C;
       padding: 4px;
       margin-right: 4px;
       display: flex;

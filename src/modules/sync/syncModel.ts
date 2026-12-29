@@ -44,6 +44,34 @@ export interface SyncFigureRecord extends SyncRecord {
   sha256?: string;
 }
 
+export interface SyncWindowCategory {
+  id: string;
+  name: string;
+  order: number;
+  color?: string;
+  collapsed?: boolean;
+}
+
+export interface SyncWindowTab {
+  itemId: number;
+  /** Category id within this window record; null = uncategorized. */
+  categoryId: string | null;
+  /** Order within its category (or within uncategorized). */
+  order: number;
+}
+
+/**
+ * Self-contained sidebar layout of one logical main window. Each window keeps
+ * its own category ids and item memberships so two windows sharing the same
+ * paper never collide with each other.
+ */
+export interface SyncWindowRecord extends SyncRecord {
+  /** Startup session-restore slot hint (stable for the window session). */
+  slot?: number;
+  categories: SyncWindowCategory[];
+  tabs: SyncWindowTab[];
+}
+
 export interface SyncDocument {
   formatVersion: number;
   updatedAt: number;
@@ -54,6 +82,8 @@ export interface SyncDocument {
   categories: SyncCategoryRecord[];
   savedCategories: SyncSavedCategoryRecord[];
   figures: SyncFigureRecord[];
+  /** Per-window layouts (multi-window sync). Empty on legacy v1 files. */
+  windows: SyncWindowRecord[];
 }
 
 export interface SyncMergeOptions {
@@ -77,6 +107,7 @@ export function createEmptySyncDocument(
     categories: [],
     savedCategories: [],
     figures: [],
+    windows: [],
   };
 }
 
@@ -134,6 +165,39 @@ export function parseSyncDocument(value: unknown): SyncDocument | null {
       (record.sha256 === undefined || typeof record.sha256 === "string"),
   );
 
+  const windows =
+    value.windows === undefined
+      ? []
+      : parseRecords(
+          value.windows,
+          (record): record is SyncWindowRecord =>
+            isRecord(record) &&
+            (record.slot === undefined || isFiniteNumber(record.slot)) &&
+            Array.isArray(record.categories) &&
+            record.categories.every(
+              (category) =>
+                isObject(category) &&
+                typeof category.id === "string" &&
+                !!category.id &&
+                typeof category.name === "string" &&
+                isFiniteNumber(category.order) &&
+                (category.color === undefined ||
+                  typeof category.color === "string") &&
+                (category.collapsed === undefined ||
+                  typeof category.collapsed === "boolean"),
+            ) &&
+            Array.isArray(record.tabs) &&
+            record.tabs.every(
+              (tab) =>
+                isObject(tab) &&
+                Number.isInteger(tab.itemId) &&
+                tab.itemId > 0 &&
+                (tab.categoryId === null ||
+                  typeof tab.categoryId === "string") &&
+                isFiniteNumber(tab.order),
+            ),
+        );
+
   return {
     formatVersion: SYNC_FORMAT_VERSION,
     updatedAt: value.updatedAt,
@@ -143,6 +207,7 @@ export function parseSyncDocument(value: unknown): SyncDocument | null {
     categories,
     savedCategories,
     figures,
+    windows,
   };
 }
 
@@ -191,6 +256,12 @@ export function mergeSyncDocuments(
       purgedBefore,
       cutoff,
     ),
+    windows: mergeRecordSet(
+      local.windows ?? [],
+      shared.windows ?? [],
+      purgedBefore,
+      cutoff,
+    ),
   };
 }
 
@@ -204,6 +275,7 @@ export function hasExpiredTombstones(
     ...document.categories,
     ...document.savedCategories,
     ...document.figures,
+    ...(document.windows ?? []),
   ].some((record) => record.deleted && record.updatedAt < cutoff);
 }
 

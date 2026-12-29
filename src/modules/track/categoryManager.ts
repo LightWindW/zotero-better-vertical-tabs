@@ -30,6 +30,9 @@ import {
   getWindowSessionRestoreIndex,
   getWindowRestoredLayoutData,
   getWindowRestoredSourceRecordID,
+  getWindowRestoredSyncWindowId,
+  getDocSyncWindowId,
+  setDocSyncWindowId,
   isDocDissolving,
   setDocClaimedRecordID,
 } from "./windowSessionOrder";
@@ -89,6 +92,12 @@ import {
   setDialogOpen,
   SIDEBAR_ID,
 } from "../sidebar/sidebar";
+import { moveCategoryToNewWindow } from "./addToNewWindow";
+import {
+  lockSidebarHoverForContextMenu,
+  releaseSidebarHoverLock,
+  suppressCard,
+} from "../ui/hoverCard";
 
 const PREF_NAMESPACE_CAT = config.prefsPrefix;
 
@@ -161,7 +170,13 @@ function writeDataForDoc(doc: Document, data: VerticalTabsData): Promise<void> {
     _claimedRecordIDsByDoc.set(doc, windowID);
     setDocClaimedRecordID(doc, windowID);
   }
-  return saveWindowData(windowID, data, undefined, sourceRecordWindowID);
+  return saveWindowData(
+    windowID,
+    data,
+    undefined,
+    sourceRecordWindowID,
+    getDocSyncWindowId(doc),
+  );
 }
 
 function claimWindowRecord(doc: Document, record: PersistedWindowRecord): void {
@@ -170,6 +185,9 @@ function claimWindowRecord(doc: Document, record: PersistedWindowRecord): void {
   _claimedRecordIDs.add(record.windowID);
   _claimedRecordIDsByDoc.set(doc, record.windowID);
   setDocClaimedRecordID(doc, record.windowID);
+  if (record.syncWindowId && !getDocSyncWindowId(doc)) {
+    setDocSyncWindowId(doc, record.syncWindowId);
+  }
 }
 
 function computeRecordItemOverlap(
@@ -202,6 +220,12 @@ function computeRecordItemOverlap(
  *    start with an empty category list instead of cloning another window.
  */
 async function loadInitialDataForDoc(doc: Document): Promise<VerticalTabsData> {
+  const startupWin = getWinForDoc(doc);
+  const restoredSyncWindowId = startupWin
+    ? getWindowRestoredSyncWindowId(startupWin)
+    : undefined;
+  if (restoredSyncWindowId) setDocSyncWindowId(doc, restoredSyncWindowId);
+
   const { legacy, windows } = await loadPersistedWindows();
   const prevClaim = _claimedRecordIDsByDoc.get(doc);
   if (prevClaim) {
@@ -338,6 +362,15 @@ function showContextMenu(
   const existing = doc.getElementById("vertical-tabs-context-menu");
   existing?.remove();
 
+  // Keep the originating category header highlighted and block hover on all
+  // other sidebar rows/headers until the next click.
+  const lockHeader = doc.querySelector<HTMLElement>(
+    `.vertical-tabs-category[data-category-id="${CSS.escape(categoryId)}"] .vertical-tabs-category-header`,
+  );
+  if (lockHeader) lockSidebarHoverForContextMenu(doc, lockHeader);
+  else releaseSidebarHoverLock(doc);
+  suppressCard(doc);
+
   const mc = getContextMenuColors(doc);
 
   const menu = doc.createElementNS(
@@ -383,11 +416,27 @@ function showContextMenu(
         ? "#303030"
         : lightToDark(c)
       : c;
+    const isSelectedSwatch =
+      c.toUpperCase() === "#F2F2F2"
+        ? !currentColor || currentColor.toUpperCase() === "#F2F2F2"
+        : currentColor === c;
+    const baseBorder = isSelectedSwatch
+      ? "1.5px solid #6C6C6C"
+      : mc.swatchBorder;
+    const hoverBorder = "1.8px solid #6C6C6C";
     swatch.style.cssText = `
       width: 18px; height: 18px; border-radius: 3px; cursor: default;
+      box-sizing: border-box;
       background: ${displayColor};
-      border: ${currentColor === c ? mc.swatchBorderSelected : mc.swatchBorder};
+      border: ${baseBorder};
+      transition: border-color 0.12s ease, border-width 0.12s ease;
     `;
+    swatch.addEventListener("mouseenter", () => {
+      swatch.style.border = hoverBorder;
+    });
+    swatch.addEventListener("mouseleave", () => {
+      swatch.style.border = baseBorder;
+    });
     swatch.addEventListener("click", () => {
       animatePopupClose(menu, () => releaseContextMenuOpen(doc, menuToken));
       const current = getDataForDoc(doc);
@@ -411,6 +460,7 @@ function showContextMenu(
         void persist(doc);
       }
     });
+    swatch.dataset.vtContextMenuAction = "true";
     colorRow.appendChild(swatch);
   }
   menu.appendChild(colorRow);
@@ -419,6 +469,7 @@ function showContextMenu(
     "http://www.w3.org/1999/xhtml",
     "div",
   ) as HTMLElement;
+  renameItem.dataset.vtContextMenuAction = "true";
   renameItem.textContent = getString("vertical-tabs-rename");
   renameItem.style.cssText =
     "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
@@ -498,6 +549,7 @@ function showContextMenu(
     "http://www.w3.org/1999/xhtml",
     "div",
   ) as HTMLElement;
+  saveItem.dataset.vtContextMenuAction = "true";
   saveItem.textContent = getString("vertical-tabs-save-category");
   saveItem.style.cssText =
     "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
@@ -512,6 +564,26 @@ function showContextMenu(
     dispatchVtEvent(doc, "vertical-tabs:save-category", { categoryId });
   });
   menu.appendChild(saveItem);
+
+  const addToNewWindowItem = doc.createElementNS(
+    "http://www.w3.org/1999/xhtml",
+    "div",
+  ) as HTMLElement;
+  addToNewWindowItem.dataset.vtContextMenuAction = "true";
+  addToNewWindowItem.textContent = getString("vertical-tabs-add-to-new-window");
+  addToNewWindowItem.style.cssText =
+    "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
+  addToNewWindowItem.addEventListener("mouseenter", () => {
+    addToNewWindowItem.style.background = mc.hoverBg;
+  });
+  addToNewWindowItem.addEventListener("mouseleave", () => {
+    addToNewWindowItem.style.background = "";
+  });
+  addToNewWindowItem.addEventListener("click", () => {
+    animatePopupClose(menu, () => releaseContextMenuOpen(doc, menuToken));
+    void moveCategoryToNewWindow(doc, categoryId);
+  });
+  menu.appendChild(addToNewWindowItem);
 
   const divider = doc.createElementNS(
     "http://www.w3.org/1999/xhtml",
@@ -529,6 +601,7 @@ function showContextMenu(
     "http://www.w3.org/1999/xhtml",
     "div",
   ) as HTMLElement;
+  deleteItem.dataset.vtContextMenuAction = "true";
   deleteItem.textContent = getString("vertical-tabs-delete");
   deleteItem.style.cssText =
     "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
@@ -1310,6 +1383,26 @@ export async function initCategoryManager(doc: Document): Promise<void> {
   dispatchDataChanged(doc);
 }
 
+/**
+ * Non-DOM teardown for a window that is closing: detach all document-level
+ * category handlers and drop in-memory category maps WITHOUT removing menus
+ * or touching sidebar DOM on the dying document.
+ */
+export function teardownCategoryManagerForClose(doc: Document): void {
+  cleanupOldCategoryHandlers(doc);
+  try {
+    menuCloseCleanups.get(doc)?.();
+  } catch {
+    // Ignore listener cleanup errors during window teardown.
+  }
+  menuCloseCleanups.delete(doc);
+  _dataByDoc.delete(doc);
+  const claimed = _claimedRecordIDsByDoc.get(doc);
+  if (claimed) _claimedRecordIDs.delete(claimed);
+  _claimedRecordIDsByDoc.delete(doc);
+  setDocClaimedRecordID(doc, undefined);
+}
+
 export function destroyCategoryManager(doc: Document): void {
   cleanupOldCategoryHandlers(doc);
   menuCloseCleanups.get(doc)?.();
@@ -1321,6 +1414,27 @@ export function destroyCategoryManager(doc: Document): void {
   if (claimed) _claimedRecordIDs.delete(claimed);
   _claimedRecordIDsByDoc.delete(doc);
   setDocClaimedRecordID(doc, undefined);
+}
+
+/**
+ * Commit a layout computed via dataStore pure functions (used by cross-window
+ * drag drops) for ONE specific window only, then persist and notify that
+ * window's UI. `syncNativeOrder: true` also requests native tab-order sync.
+ */
+export async function commitWindowData(
+  doc: Document,
+  next: VerticalTabsData,
+  options?: { syncNativeOrder?: boolean },
+): Promise<void> {
+  setDataForDoc(doc, next);
+  if (options?.syncNativeOrder === true) {
+    try {
+      syncTabOrderToNative(next.categories, next.uncategorizedOrder, { doc });
+    } catch {
+      // Native order sync is best-effort and must never block persistence.
+    }
+  }
+  await persist(doc);
 }
 
 export function getData(doc?: Document): VerticalTabsData {

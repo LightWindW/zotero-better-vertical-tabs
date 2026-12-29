@@ -1,6 +1,7 @@
 import { dispatchVtEvent } from "../core/events";
 import {
   getActiveLibraryDragTabId,
+  isExternalItemDrag,
   isInternalVtDrag,
   isLibraryEntryDrag,
   isLibraryTabDrag,
@@ -11,7 +12,10 @@ import {
   clearExternalDropPreview,
   computeExternalInsertTarget,
 } from "./externalDropPreview";
-import { prepareExternalDropData } from "./externalDropPrepare";
+import {
+  prepareExternalDropData,
+  resolveDraggedItemsFromDataTransfer,
+} from "./externalDropPrepare";
 import { clearDropOutlineFade, markDropOutlineFade } from "./dropOutlineFade";
 import { markMultiTabRelease } from "../render/multiTabRelease";
 import {
@@ -28,6 +32,11 @@ import {
 } from "../track/dataStore";
 import { getString } from "../../utils/locale";
 import { showToast } from "../ui/toast";
+import {
+  destroyExternalDropWindowFocus,
+  initExternalDropWindowFocus,
+  keepWindowForegroundAfterExternalDrop,
+} from "./dropWindowFocus";
 
 const UNCATEGORIZED = "__uncategorized__";
 
@@ -41,6 +50,9 @@ interface MainPaneDropState {
    * without a drop" (Esc), and would tear down the preview mid-handling.
    */
   dropHandled: boolean;
+  /** Last dragenter/dragover timestamp (for cross-window cancel watchdog). */
+  lastActivityAt: number;
+  watchdogTimer: number | undefined;
   onDragEnter: (e: DragEvent) => void;
   onDragOver: (e: DragEvent) => void;
   onDragLeave: (e: DragEvent) => void;
@@ -49,6 +61,16 @@ interface MainPaneDropState {
 }
 
 const STATE_KEY = "__vtMainPaneDropState";
+/** Clear stale external previews if dragover stops (cross-window Esc/drop elsewhere). */
+const DRAG_IDLE_TIMEOUT_MS = 900;
+const DRAG_WATCHDOG_INTERVAL_MS = 250;
+
+/** Collection/search drags (owned by libraryTabDrop's upper section). */
+function isCollectionTransferDrag(dt: DataTransfer | null): boolean {
+  const types = dt?.types;
+  if (!types) return false;
+  return types.includes("zotero/collection") || types.includes("zotero/search");
+}
 
 function getState(doc: Document): MainPaneDropState | undefined {
   return (doc as any)[STATE_KEY] as MainPaneDropState | undefined;
@@ -66,10 +88,41 @@ function getSidebar(doc: Document): HTMLElement | null {
   return doc.getElementById(SIDEBAR_ID) as HTMLElement | null;
 }
 
+function stopDragWatchdog(state: MainPaneDropState, doc: Document): void {
+  if (state.watchdogTimer !== undefined) {
+    doc.defaultView?.clearInterval(state.watchdogTimer);
+    state.watchdogTimer = undefined;
+  }
+}
+
+function startDragWatchdog(state: MainPaneDropState, doc: Document): void {
+  if (state.watchdogTimer !== undefined) return;
+  const win = doc.defaultView;
+  if (!win) return;
+  state.watchdogTimer = win.setInterval(() => {
+    if (!state.isExternalDrag || state.dropHandled) {
+      stopDragWatchdog(state, doc);
+      return;
+    }
+    if (Date.now() - state.lastActivityAt > DRAG_IDLE_TIMEOUT_MS) {
+      // Cross-window drags do NOT deliver `dragend` to this document when
+      // cancelled with Esc over our sidebar (or dropped in another window).
+      // If dragover heartbeats stop arriving, clear leftover preview state.
+      resetDragState(state, doc, true, false);
+    }
+  }, DRAG_WATCHDOG_INTERVAL_MS);
+}
+
+function touchDragActivity(state: MainPaneDropState): void {
+  state.lastActivityAt = Date.now();
+}
+
 function handleDragEnter(state: MainPaneDropState, doc: Document): void {
+  touchDragActivity(state);
   if (state.isExternalDrag) return;
   state.isExternalDrag = true;
   state.dragEnterCount = 1;
+  startDragWatchdog(state, doc);
 
   cancelPendingCollapse(doc);
 
@@ -87,6 +140,7 @@ function handleDragOver(
   doc: Document,
   e: DragEvent,
 ): void {
+  touchDragActivity(state);
   if (!state.isExternalDrag) return;
   e.preventDefault();
   applyExternalDropPreview(doc, e);
@@ -119,6 +173,10 @@ async function handleDrop(
   // Mark synchronously (before any await) so the doc-level dragend listener —
   // which fires right after this drop event — leaves the handling alone.
   state.dropHandled = true;
+  // Read dragged item IDs from the transfer SYNCHRONOUSLY (cross-window item
+  // drags carry source-window selections that B's getSelectedItems() never
+  // sees, and getData() is empty once the event handler awaits).
+  const draggedItems = resolveDraggedItemsFromDataTransfer(e.dataTransfer);
 
   // Resolve the landing spot with the same gap math the preview used, so the
   // drop lands exactly where the green bar showed.
@@ -127,6 +185,10 @@ async function handleDrop(
     resetDragState(state, doc, true, false);
     return;
   }
+
+  // Cross-window main-pane item drop: OLE drag completion hands foreground
+  // back to source window A unless we explicitly bring target window B forward.
+  keepWindowForegroundAfterExternalDrop(doc);
 
   // The drop re-renders the categories DOM and destroys the outlined element;
   // record the target now (before any await) so the render post-processing
@@ -146,7 +208,7 @@ async function handleDrop(
   // on drop" rule).
   clearExternalDropIndicators(doc);
 
-  const prepared = await prepareExternalDropData(doc);
+  const prepared = await prepareExternalDropData(doc, draggedItems);
   if (!prepared) {
     clearDropOutlineFade(doc);
     resetDragState(state, doc, true, false);
@@ -221,6 +283,7 @@ function resetDragState(
   state.isExternalDrag = false;
   state.dragEnterCount = 0;
   state.dropHandled = false;
+  stopDragWatchdog(state, doc);
   if (fullClear) {
     clearExternalDropPreview(doc);
   }
@@ -230,6 +293,7 @@ function resetDragState(
 }
 
 export function initMainPaneDrop(doc: Document): void {
+  initExternalDropWindowFocus(doc);
   if (getState(doc)) return;
   const sidebar = getSidebar(doc);
   if (!sidebar) return;
@@ -238,6 +302,8 @@ export function initMainPaneDrop(doc: Document): void {
     isExternalDrag: false,
     dragEnterCount: 0,
     dropHandled: false,
+    lastActivityAt: 0,
+    watchdogTimer: undefined,
     onDragEnter: () => {},
     onDragOver: () => {},
     onDragLeave: () => {},
@@ -246,19 +312,25 @@ export function initMainPaneDrop(doc: Document): void {
   };
 
   state.onDragEnter = (e: DragEvent) => {
-    // A library-level row from the main pane auto-expands a floating sidebar,
-    // but its previews/drop are owned exclusively by libraryTabDrop (only the
-    // library-tabs section accepts it; no item previews / no "New Category").
-    if (isLibraryEntryDrag(e.dataTransfer)) {
+    // A library-level row / collection dragged from the main pane may auto-
+    // expand a floating sidebar so the user can reach the library-tabs area,
+    // but previews/drops are owned exclusively by libraryTabDrop (never set
+    // isExternalDrag for them, otherwise their drop on the library section
+    // would leave item-drop state stuck on in a cross-window drag).
+    if (
+      isLibraryEntryDrag(e.dataTransfer) ||
+      isCollectionTransferDrag(e.dataTransfer)
+    ) {
       e.preventDefault();
-      state.dragEnterCount++;
-      handleDragEnter(state, doc);
+      cancelPendingCollapse(doc);
+      if (!getFloatingExpanded(doc)) expandFloatingSidebar(doc);
       return;
     }
     if (
       isInternalVtDrag(e.dataTransfer) ||
       isLibraryTabDrag(e.dataTransfer) ||
-      getActiveLibraryDragTabId(doc)
+      getActiveLibraryDragTabId(doc) ||
+      !isExternalItemDrag(e.dataTransfer)
     ) {
       return;
     }
@@ -277,11 +349,22 @@ export function initMainPaneDrop(doc: Document): void {
       // Internal / tab-bar / library-entry drags are handled by their own listeners.
       return;
     }
+    if (!isExternalItemDrag(e.dataTransfer)) return;
     handleDragOver(state, doc, e);
   };
 
   state.onDragLeave = (e: DragEvent) => {
     if (!state.isExternalDrag) return;
+    const sidebar = getSidebar(doc);
+    const related = e.relatedTarget as Node | null;
+    // Leaving the sidebar altogether (incl. leaving window B back to window A
+    // in a cross-window drag, where relatedTarget is null): reset immediately
+    // regardless of enter/leave count drift between two windows.
+    if (sidebar && (!related || !sidebar.contains(related))) {
+      state.dragEnterCount = 0;
+      handleDragLeave(state, doc, e);
+      return;
+    }
     state.dragEnterCount = Math.max(0, state.dragEnterCount - 1);
     if (state.dragEnterCount === 0) {
       handleDragLeave(state, doc, e);
@@ -293,8 +376,16 @@ export function initMainPaneDrop(doc: Document): void {
       isLibraryEntryDrag(e.dataTransfer) ||
       isInternalVtDrag(e.dataTransfer) ||
       isLibraryTabDrag(e.dataTransfer) ||
-      getActiveLibraryDragTabId(doc)
+      getActiveLibraryDragTabId(doc) ||
+      !isExternalItemDrag(e.dataTransfer)
     ) {
+      return;
+    }
+    // The "New Category" zone handles its own drop (dialog + insert); just
+    // clear mainPaneDrop's preview flags without also inserting items here.
+    const targetEl = e.target as Element | null;
+    if (targetEl?.closest?.(".vertical-tabs-new-category-zone")) {
+      if (state.isExternalDrag) resetDragState(state, doc, true, false);
       return;
     }
     void handleDrop(state, doc, e);
@@ -323,6 +414,7 @@ export function initMainPaneDrop(doc: Document): void {
 }
 
 export function destroyMainPaneDrop(doc: Document): void {
+  destroyExternalDropWindowFocus(doc);
   const state = getState(doc);
   if (!state) return;
 
@@ -334,6 +426,7 @@ export function destroyMainPaneDrop(doc: Document): void {
     sidebar.removeEventListener("drop", state.onDrop);
   }
   doc.removeEventListener("dragend", state.onDocDragEnd);
+  stopDragWatchdog(state, doc);
 
   clearExternalDropPreview(doc);
   clearState(doc);

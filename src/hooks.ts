@@ -83,10 +83,11 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 }
 
 async function onMainWindowUnload(win: Window): Promise<void> {
-  // Capture synchronously BEFORE the first await: Zotero's destroy() calls
-  // notifyMainWindowUnload(window) right before Zotero_Tabs.closeAll(), and
-  // bootstrap's async hook notification does not wait for our Promise before
-  // continuing to closeAll().
+  // Zotero's destroy() notifies onMainWindowUnload right before
+  // Zotero_Tabs.closeAll(), and bootstrap's async hook notification is NOT
+  // awaited by Zotero. Do ALL per-window teardown synchronously right now
+  // (before closeAll() fires tab-close events or the document starts dying),
+  // never after an `await`.
   let closedWindowSave = Promise.resolve();
   try {
     closedWindowSave = recordClosedWindowOnUnload(
@@ -96,9 +97,30 @@ async function onMainWindowUnload(win: Window): Promise<void> {
   } catch {
     closedWindowSave = Promise.resolve();
   }
+  try {
+    // Window is being destroyed: detach BVT listeners/timers only, NEVER mutate
+    // its DOM or restore native tab bar layout mid ZoteroPane.destroy().
+    destroyVerticalTabs(win, { windowClosing: true });
+  } catch (error) {
+    Zotero.logError(
+      error instanceof Error ? error : new Error(String(error)),
+    );
+  }
+
+  // Other main windows are still alive (Zotero removes `win` from
+  // Zotero.getMainWindows() before calling this hook). A single window closing
+  // must NEVER tear down global plugin state shared by the survivors:
+  // - ztoolkit.unregisterAll() used to remove every UI.createElement node in
+  //   its shared cache — including the OTHER windows' sidebar DOM;
+  // - flushSyncBeforeClose() stops global sync polling for surviving windows.
+  // Both are reserved for onShutdown() (or the last window unloading).
+  const otherWindows = Zotero.getMainWindows().filter((w) => w !== win);
+  if (otherWindows.length > 0) {
+    void closedWindowSave.catch(() => {});
+    return;
+  }
+
   await Promise.allSettled([closedWindowSave, flushSyncBeforeClose()]);
-  destroyVerticalTabs(win);
-  ztoolkit.unregisterAll();
   addon.data.dialog?.window?.close();
 }
 

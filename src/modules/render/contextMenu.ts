@@ -64,6 +64,10 @@ import { promptCategoryName } from "../ui/categoryNameDialog";
 import { promptEditExtra } from "../ui/editExtraDialog";
 import { createEl } from "./dom";
 import { canCloseLibraryTab, isLibraryTabId } from "../utils/libraryTabs";
+import {
+  moveItemsToNewWindow,
+  moveLibraryTabToNewWindow,
+} from "../track/addToNewWindow";
 
 /**
  * Play the row exit animation, then commit the native tab close(s).
@@ -118,7 +122,12 @@ function selectWindowLibraryTab(doc: Document): void {
 // ── Item right-click context menu ──
 
 interface MenuShell {
-  addItem: (label: string, action: () => void, disabled?: boolean) => void;
+  addItem: (
+    label: string,
+    action: () => void,
+    disabled?: boolean,
+    tooltip?: string,
+  ) => void;
   addDivider: () => void;
   /** Append to the document, clamp inside the window, animate open, and wire
    *  the outside-mousedown closer. */
@@ -133,6 +142,7 @@ interface MenuShell {
 function createMenuShell(doc: Document, x: number, y: number): MenuShell {
   // Close any open category context menu
   doc.getElementById("vt-reader-cat-menu")?.remove();
+  doc.getElementById("vertical-tabs-context-menu")?.remove();
   // Close own menu if already open
   doc.getElementById("vertical-tabs-item-menu")?.remove();
 
@@ -155,18 +165,83 @@ function createMenuShell(doc: Document, x: number, y: number): MenuShell {
   // callbacks only ever run after open(), so this is always the real token.
   let menuToken: object = {};
 
+  // Disabled-item hint bubble (same fade-in/out look as the More menu's
+  // "开启多窗口可使用" bubble). `z-index` must sit above the menu itself.
+  let tooltipEl: HTMLElement | null = null;
+  const removeTooltip = () => {
+    const tip = tooltipEl;
+    tooltipEl = null;
+    if (!tip) return;
+    tip.style.opacity = "0";
+    tip.style.transform = "translateY(-2px)";
+    setTimeout(() => {
+      tip.remove();
+    }, 180);
+  };
+  const showTooltip = (text: string, anchor: HTMLElement) => {
+    removeTooltip();
+    const tip = createEl(doc, "div");
+    tip.textContent = text;
+    tip.style.cssText = `
+      position: fixed;
+      left: 0;
+      top: 0;
+      z-index: 100003;
+      pointer-events: none;
+      padding: 5px 9px;
+      border-radius: 4px;
+      font-size: 12px;
+      font-family: message-box;
+      white-space: nowrap;
+      background: ${isDarkMode(doc) ? "#3a3a3a" : "#2f2f2f"};
+      color: #f5f5f5;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+      opacity: 0;
+      transform: translateY(-2px);
+      transition: opacity 160ms ease-out, transform 160ms ease-out;
+    `;
+    const r = anchor.getBoundingClientRect();
+    doc.documentElement?.appendChild(tip);
+    const tipRect = tip.getBoundingClientRect();
+    const viewportWidth = doc.defaultView?.innerWidth ?? 1024;
+    const maxLeft = Math.max(8, viewportWidth - tipRect.width - 8);
+    tip.style.left = `${Math.min(maxLeft, r.right + 10)}px`;
+    tip.style.top = `${Math.max(8, r.top + r.height / 2 - tipRect.height / 2)}px`;
+    tooltipEl = tip;
+    const view = doc.defaultView;
+    const runEnter = () => {
+      if (tooltipEl !== tip || !tip.isConnected) return;
+      tip.style.opacity = "1";
+      tip.style.transform = "translateY(0)";
+    };
+    if (view?.requestAnimationFrame) {
+      view.requestAnimationFrame(() => view.requestAnimationFrame(runEnter));
+    } else {
+      setTimeout(runEnter, 20);
+    }
+  };
+
   const addItem = (
     label: string,
     action: () => void,
     disabled = false,
+    tooltip?: string,
   ): void => {
     const el = createEl(doc, "div");
     el.textContent = label;
     el.style.cssText =
       "padding: 6px 16px; cursor: default; white-space: nowrap; font-family: message-box;";
     if (disabled) {
+      // Keep pointer-events enabled so hovering a disabled item can still
+      // surface `tooltip`; click is a no-op below.
       el.style.opacity = "0.45";
-      el.style.pointerEvents = "none";
+      el.setAttribute("aria-disabled", "true");
+      el.addEventListener("mouseenter", () => {
+        if (tooltip) showTooltip(tooltip, el);
+      });
+      el.addEventListener("mouseleave", () => {
+        removeTooltip();
+      });
     } else {
       el.addEventListener("mouseenter", () => {
         el.style.background = mc.hoverBg;
@@ -175,8 +250,12 @@ function createMenuShell(doc: Document, x: number, y: number): MenuShell {
         el.style.background = "";
       });
     }
-    el.addEventListener("click", () => {
-      if (disabled) return;
+    el.addEventListener("click", (e) => {
+      if (disabled) {
+        e.stopPropagation();
+        return;
+      }
+      removeTooltip();
       // After a menu action VT stays open — nothing is scheduled here. It
       // remains protected until the pointer returns to VT, then normal
       // leave-collapse behavior resumes.
@@ -205,7 +284,24 @@ function createMenuShell(doc: Document, x: number, y: number): MenuShell {
     menuToken = claimContextMenuOpen(doc);
 
     const menuId = menu.id;
+    // If the menu is removed by any path (replaced by another menu, DOM reset,
+    // window teardown), never leave its hint bubble behind.
+    const view = doc.defaultView as any;
+    const MutationObserverCtor = view?.MutationObserver;
+    const disconnectObserver = MutationObserverCtor
+      ? new MutationObserverCtor(() => {
+          if (!menu.isConnected) {
+            removeTooltip();
+            disconnectObserver.disconnect();
+          }
+        })
+      : null;
+    if (disconnectObserver && doc.documentElement) {
+      disconnectObserver.observe(doc.documentElement, { childList: true });
+    }
     const cleanup = () => {
+      removeTooltip();
+      disconnectObserver?.disconnect();
       doc.removeEventListener("mousedown", closeMenu, true);
       for (const w of Zotero.getMainWindows())
         w.document.removeEventListener("mousedown", closeMenu, true);
@@ -263,8 +359,21 @@ export function showLibraryTabContextMenu(
   const libraryCount = internal.filter((tab) =>
     isLibraryTabId(ztabs, String(tab?.id ?? "")),
   ).length;
+  const hasMultipleLibraryTabs = libraryCount >= 2;
   const closable = canCloseLibraryTab(ztabs, tabId, libraryCount);
+  const singleLibraryHint = hasMultipleLibraryTabs
+    ? undefined
+    : getString("vertical-tabs-library-tabs-disabled-hint");
   const { addItem, open } = createMenuShell(doc, x, y);
+  addItem(
+    getString("vertical-tabs-add-to-new-window"),
+    () => {
+      if (!hasMultipleLibraryTabs) return;
+      void moveLibraryTabToNewWindow(doc, tabId);
+    },
+    !hasMultipleLibraryTabs,
+    singleLibraryHint,
+  );
   addItem(
     getString("vertical-tabs-close-tab"),
     () => {
@@ -278,6 +387,7 @@ export function showLibraryTabContextMenu(
       }
     },
     !closable,
+    closable ? undefined : singleLibraryHint,
   );
   open();
 }
@@ -436,6 +546,15 @@ export function showItemContextMenu(
     }
     addDivider();
   }
+
+  addItem(
+    getString("vertical-tabs-add-to-new-window"),
+    () => {
+      if (!pdf.tabId) return;
+      void moveItemsToNewWindow(doc, [pdf.tabId]);
+    },
+    !pdf.tabId,
+  );
 
   addItem(getString("vertical-tabs-close-tab"), () => {
     if (!pdf.tabId) return;
@@ -608,6 +727,16 @@ async function showMultiSelectContextMenu(
   if (hasUnloadedReader || hasLoadedReader) {
     addDivider();
   }
+
+  // ── Add the selected tabs to a new window ──
+  addItem(
+    getString("vertical-tabs-add-to-new-window"),
+    () => {
+      if (!selectedTabIds.length) return;
+      void moveItemsToNewWindow(doc, [...selectedTabIds]);
+    },
+    !selectedTabIds.length,
+  );
 
   // ── Close the selected tabs ──
   addItem(getString("vertical-tabs-close-selected-tabs"), () => {

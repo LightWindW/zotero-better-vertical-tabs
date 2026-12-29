@@ -18,6 +18,8 @@
  */
 
 import { getZoteroTabs } from "../track/itemTracker";
+import { canDragLibraryTab } from "../utils/libraryTabs";
+import { keepWindowForegroundAfterExternalDrop } from "./dropWindowFocus";
 import { SIDEBAR_ID } from "../render/styles";
 import { hideCard } from "../ui/hoverCardShell";
 import { clearRipple, RIPPLE_STAGGER_MS } from "./dragRipple";
@@ -170,7 +172,7 @@ function getLayoutRows(list: HTMLElement): HTMLElement[] {
 function getRowMargins(
   doc: Document,
   row: HTMLElement | null,
-): { mTop: number; mBottom: number; padTop: number } {
+): { mTop: number; mBottom: number } {
   const win = doc.defaultView;
   const cs = row && win ? win.getComputedStyle(row) : null;
   const mt = cs ? parseFloat(cs.marginTop) : NaN;
@@ -227,14 +229,15 @@ function computeSlotForRows(
 ): number {
   if (rows.length === 0) return Math.max(minSlot, 0);
   const list = rows[0].parentElement as HTMLElement | null;
-  if (list) {
-    const { mTop, mBottom } = getRowMargins(list.ownerDocument, rows[0]);
+  const ownerDoc = list?.ownerDocument ?? null;
+  if (list && ownerDoc) {
+    const { mTop, mBottom } = getRowMargins(ownerDoc, rows[0]);
     const rowHeight =
       rows[0].offsetHeight ||
       rows[0].getBoundingClientRect().height ||
       DEFAULT_ROW_HEIGHT_PX;
     const shiftHeight = rowHeight + mTop + mBottom;
-    const curSlot = getPreviewState(list.ownerDocument).slot;
+    const curSlot = getPreviewState(ownerDoc).slot;
     const baseTop =
       list.getBoundingClientRect().top + list.clientTop - list.scrollTop;
     const rects = rows.map((row, i) => ({
@@ -277,11 +280,7 @@ function isLibraryReorderPoint(
     : DEFAULT_ROW_HEIGHT_PX;
   const pitch = rowHeight + mTop + mBottom;
   const originMarginTop = rows.length
-    ? listRect.top +
-      list.clientTop -
-      list.scrollTop +
-      rows[0].offsetTop -
-      mTop
+    ? listRect.top + list.clientTop - list.scrollTop + rows[0].offsetTop - mTop
     : listRect.top;
   const bottomLimit = originMarginTop + (rows.length + 1) * pitch + mBottom;
   const topLimit = Math.min(listRect.top, originMarginTop);
@@ -341,7 +340,10 @@ function hideIndicator(doc: Document): void {
   }, INDICATOR_FADE_MS);
 }
 
-function clearSpacerTeardownTimer(doc: Document, state: DropPreviewState): void {
+function clearSpacerTeardownTimer(
+  doc: Document,
+  state: DropPreviewState,
+): void {
   if (state.spacerTeardownTimer !== undefined) {
     doc.defaultView?.clearTimeout(state.spacerTeardownTimer);
     state.spacerTeardownTimer = undefined;
@@ -646,13 +648,13 @@ function beginCollectionDropSettle(
 
   let settled = false;
   let observer: MutationObserver | null = null;
-  let timer: number | undefined;
+  const timerRef: { id?: number } = {};
 
   const finish = () => {
     if (settled) return;
     settled = true;
     observer?.disconnect();
-    if (timer !== undefined) win.clearTimeout(timer);
+    if (timerRef.id !== undefined) win.clearTimeout(timerRef.id);
     const pending = (doc as any)[PENDING_COLLECTION_DROP_KEY] as
       | PendingCollectionDrop
       | undefined;
@@ -674,7 +676,7 @@ function beginCollectionDropSettle(
   const pending: PendingCollectionDrop = { finish };
   (doc as any)[PENDING_COLLECTION_DROP_KEY] = pending;
 
-  observer = new win.MutationObserver(() => {
+  const obs = new win.MutationObserver(() => {
     for (const row of getAllRows(list)) {
       const id = row.dataset.tabId ?? "";
       if (id && !beforeIds.has(id)) {
@@ -683,10 +685,11 @@ function beginCollectionDropSettle(
       }
     }
   });
-  observer.observe(list, { childList: true });
+  observer = obs;
+  obs.observe(list, { childList: true });
 
   // Safety net if the drop is refused natively and no row is ever added.
-  timer = win.setTimeout(() => finish(), 600);
+  timerRef.id = win.setTimeout(() => finish(), 600);
 }
 
 /** Hard teardown only (init / destroy). Never call on a live release flight. */
@@ -908,10 +911,7 @@ function applyPreview(
     ) as HTMLElement;
     indicator.className = LIBRARY_INDICATOR_CLASS;
     indicator.style.top = indicatorTopPx;
-    indicator.style.setProperty(
-      "--vt-indicator-scale",
-      immediate ? "1" : "0",
-    );
+    indicator.style.setProperty("--vt-indicator-scale", immediate ? "1" : "0");
     list.appendChild(indicator);
     if (!immediate) void indicator.offsetHeight;
   }
@@ -1029,26 +1029,34 @@ async function openDroppedObjects(
     } catch {
       entry = null;
     }
-    const treeViewID =
-      entry && typeof entry.treeViewID === "string" ? entry.treeViewID : "";
-    if (!treeViewID) return;
+    const list: any[] = Array.isArray(entry) ? entry : entry ? [entry] : [];
+    const valid = list.filter(
+      (it) => it && typeof it.treeViewID === "string" && it.treeViewID,
+    );
+    if (!valid.length) return;
     const plan = computeLibraryInsertPlan(
       getLibraryTabEntries(doc),
       slot,
       getFirstUnpinnedIndex(ztabs),
     );
-    ztabs.addLibraryTab({
-      title: typeof entry.title === "string" ? entry.title : undefined,
-      icon:
-        typeof entry.icon === "string" && entry.icon ? entry.icon : undefined,
-      state: {
-        collections: [treeViewID],
-        focusedCollection: treeViewID,
-      },
-      index: plan.index,
-      pinned: plan.pinned,
-      select: true,
-    });
+    let index = plan.index;
+    let select = true;
+    for (const item of valid) {
+      const treeViewID = item.treeViewID as string;
+      ztabs.addLibraryTab({
+        title: typeof item.title === "string" ? item.title : undefined,
+        icon:
+          typeof item.icon === "string" && item.icon ? item.icon : undefined,
+        state: {
+          collections: [treeViewID],
+          focusedCollection: treeViewID,
+        },
+        index: index++,
+        pinned: plan.pinned,
+        select,
+      });
+      select = false;
+    }
     return;
   }
 
@@ -1199,6 +1207,27 @@ export function initLibraryTabDrop(doc: Document): void {
     }
     const id = row.dataset.tabId;
     if (!id) return;
+    const ztabs = getZoteroTabs(doc) as any;
+    const libCount = getLibraryTabEntries(doc).length;
+    const rawTab = Array.isArray(ztabs?._tabs)
+      ? ztabs._tabs.find((t: any) => String(t.id) === id)
+      : undefined;
+    if (
+      !canDragLibraryTab(
+        ztabs,
+        { pinned: !!rawTab?.pinned, movable: rawTab?.movable },
+        libCount,
+      )
+    ) {
+      // Single library tab must never be dragged (not even cross-window).
+      row.draggable = false;
+      try {
+        e.preventDefault();
+      } catch {
+        // Ignore protected-event errors.
+      }
+      return;
+    }
 
     const pendingDrop = (doc as any)[PENDING_COLLECTION_DROP_KEY] as
       | PendingCollectionDrop
@@ -1210,7 +1239,7 @@ export function initLibraryTabDrop(doc: Document): void {
     teardownSpacerPreview(doc);
 
     // Clean any leftover preview from an interrupted prior drag.
-    for (const old of Array.from(
+    for (const old of Array.from<HTMLElement>(
       list.querySelectorAll(":scope > .vt-drop-preview-shift"),
     )) {
       old.classList.remove(SHIFT_CLASS);
@@ -1322,15 +1351,7 @@ export function initLibraryTabDrop(doc: Document): void {
       // tab); reorderLibraryTab handles pinning the dragged tab when needed.
       const minSlot = 0;
       const slot = computeSlotForRows(rows, e.clientY, minSlot);
-      applyPreview(
-        doc,
-        block,
-        list,
-        rows,
-        slot,
-        "library-tab",
-        activeDragId,
-      );
+      applyPreview(doc, block, list, rows, slot, "library-tab", activeDragId);
       return;
     }
 
@@ -1362,6 +1383,13 @@ export function initLibraryTabDrop(doc: Document): void {
       return;
     }
     clearPreview(doc);
+    // Cross-window drags never fire `dragend` in this document when they leave
+    // back to window A — release the bottom reservation / spacer session here.
+    if (getPreviewState(doc).reserveMode === "spacer") {
+      scheduleSpacerTeardown(doc, SPACER_FADE_MS);
+    } else {
+      finishLibraryPreviewSession(doc);
+    }
   };
 
   const onDrop = (ev: Event) => {
@@ -1378,6 +1406,9 @@ export function initLibraryTabDrop(doc: Document): void {
     e.stopPropagation();
 
     if (kind === "collection") {
+      // Main-pane library-level row / collection drop into window B: keep B on
+      // top instead of letting Windows OLE hand focus back to source window A.
+      keepWindowForegroundAfterExternalDrop(doc);
       const rows = getAllRows(list);
       const slot = computeSlotForRows(rows, e.clientY, 0);
       beginCollectionDropSettle(doc, getPreviewState(doc));
@@ -1445,5 +1476,84 @@ export function initLibraryTabDrop(doc: Document): void {
 export function destroyLibraryTabDrop(doc: Document): void {
   destroyLibraryRowDragSource(doc);
   removeBoundListeners(doc);
+  cleanupLibraryDragHard(doc);
+}
+
+const CROSS_LIBRARY_PLACEHOLDER_ID = "__bvt_cross_window_library__";
+
+/** True when (clientX, clientY) is inside this window's library-tab reorder area. */
+export function isCrossWindowLibraryPoint(
+  doc: Document,
+  clientX: number,
+  clientY: number,
+): boolean {
+  return isLibraryReorderPoint(doc, clientX, clientY);
+}
+
+/**
+ * Cross-window library-tab preview on target window B. Reuses the exact local
+ * spacer/padding reservation, row shifts and insertion line (`applyPreview`)
+ * without touching B's local `draggingId` (so B's own handlers stay inert and
+ * `beginCollectionDropSettle` can freeze the gap on drop). Returns the slot
+ * among ALL library rows (0-based, including pinned prefix) or -1 when outside
+ * the library reorder area.
+ */
+export function applyCrossWindowLibraryPreview(
+  doc: Document,
+  clientX: number,
+  clientY: number,
+): number {
+  const block = getLibraryBlock(doc);
+  const list = getLibraryList(doc);
+  if (!block?.isConnected || !list?.isConnected) return -1;
+  if (!isLibraryReorderPoint(doc, clientX, clientY)) {
+    clearCrossWindowLibraryPreview(doc);
+    return -1;
+  }
+  const rows = getLayoutRows(list);
+  const slot = Math.max(
+    0,
+    Math.min(computeSlotForRows(rows, clientY, 0), rows.length),
+  );
+  applyPreview(
+    doc,
+    block,
+    list,
+    rows,
+    slot,
+    "library-tab",
+    CROSS_LIBRARY_PLACEHOLDER_ID,
+    false,
+  );
+  return slot;
+}
+
+/** Ease-out close of the cross-window library preview gap (on leave / cancel). */
+export function clearCrossWindowLibraryPreview(doc: Document): void {
+  clearPreview(doc);
+  const state = getPreviewState(doc);
+  state.slot = -1;
+  state.kind = null;
+  state.draggedId = null;
+  if (state.reserveMode === "spacer") {
+    scheduleSpacerTeardown(doc, SPACER_FADE_MS);
+  }
+}
+
+/**
+ * Freeze the previewed library gap until the transferred/new library row
+ * appears in the list, then atomically swap the reservation for the row.
+ */
+export function settleCrossWindowLibraryDrop(doc: Document): void {
+  const ps = getPreviewState(doc);
+  if (ps.slot === -1 && !ps.indicator) {
+    clearPreview(doc);
+    return;
+  }
+  beginCollectionDropSettle(doc, ps);
+}
+
+/** Hard cleanup of source window A's library drag visuals after a cross-window drop. */
+export function hardResetLibraryDragForCrossWindow(doc: Document): void {
   cleanupLibraryDragHard(doc);
 }

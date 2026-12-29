@@ -27,6 +27,7 @@ import {
   isExpandAnimating,
   isPinned,
   scheduleCollapse,
+  setDocPinned,
   setExpandAnimating,
   startDisplayRefreshTimer,
   stopDisplayRefreshTimer,
@@ -74,7 +75,10 @@ export function registerSidebarModeDeps(deps: SidebarModeDeps): void {
  */
 export type ExpandMode = "auto" | "manual" | "minimal";
 
-export function setPinned(pinned: boolean): void {
+export function setPinned(pinned: boolean, doc?: Document): void {
+  if (doc) setDocPinned(doc, pinned);
+  // Keep the pref updated only as the initial default for newly opened windows;
+  // the per-window pin state itself never broadcasts to other open windows.
   Zotero.Prefs.set(`${PREF_NAMESPACE}.verticalTabs.pinned`, pinned, true);
 }
 
@@ -110,10 +114,10 @@ export function setExpandMode(doc: Document, mode: ExpandMode): void {
     mode === "minimal",
     true,
   );
-  if (isPinned()) {
-    // Skip this window in the pinned-pref observer — it is animated below.
+  if (isPinned(doc)) {
+    // This window unpins itself for the mode switch; other pinned windows stay pinned.
     _pinToggleHandledDocs.add(doc);
-    setPinned(false);
+    setPinned(false, doc);
   }
   animatePinToggle(doc, false, finishPinToggle);
 }
@@ -187,7 +191,7 @@ export function setupInputPositionListener(doc: Document): void {
 
   const handler = (e: MouseEvent) => {
     if (!state.waitMouseMoveAfterInput) return;
-    if (isPinned()) return;
+    if (isPinned(doc)) return;
     if (!isFloatingExpanded(doc)) return;
 
     if (
@@ -234,13 +238,10 @@ export function togglePinned(
     beforeFinish?: (doc: Document) => void;
   } = {},
 ): void {
-  const newPinned = !isPinned();
-  // Mark BEFORE writing the pref: the pinned-pref observer syncs the change
-  // to every window — the window where the user clicked is handled right
-  // here (animated), so the observer must skip it (other windows snap,
-  // unseen by the user).
+  const newPinned = !isPinned(doc);
+  // Pin is per window: only this document flips, with its own width animation.
   _pinToggleHandledDocs.add(doc);
-  setPinned(newPinned);
+  setPinned(newPinned, doc);
   updatePinButtonVisual(doc);
   animatePinToggle(
     doc,
@@ -265,6 +266,9 @@ function finishPinToggle(doc: Document): void {
   _modeSwitchHandledDocs.delete(doc);
   renderSidebarMode(doc);
   updatePinButtonVisual(doc);
+  void import("./nativeTabBarToggle")
+    .then((m) => m.syncNativeTabBarLayout(doc, isPinned(doc)))
+    .catch(() => {});
 }
 
 /** Docs currently handled (animated) by their own togglePinned call. */
@@ -315,7 +319,7 @@ export function applyExpandCollapseAnimationPreference(doc: Document): void {
     return;
   }
 
-  if (!isPinned()) {
+  if (!isPinned(doc)) {
     applyFloatingWrapperPresentation(doc);
   }
 }
@@ -339,7 +343,7 @@ export function renderSidebarMode(doc: Document): HTMLElement | null {
   setExpandAnimating(doc, false);
   setWaitMouseMoveAfterInput(doc, false);
 
-  const pinned = isPinned();
+  const pinned = isPinned(doc);
   let sidebar = getSidebar(doc);
   if (!sidebar) {
     if (!_deps) return null;

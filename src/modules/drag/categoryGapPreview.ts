@@ -21,6 +21,7 @@ const STATE_KEY = "__vtCategoryGapPreviewState";
 const SHIFT_CLASS = "vt-drop-preview-shift";
 const SHIFT_VAR = "--vt-drop-shift-y";
 const INDICATOR_CLASS = "vertical-tabs-category-gap-indicator";
+const EMPTY_PLACEHOLDER_CLASS = "vt-category-empty-placeholder";
 /** Category header box height (matches .vertical-tabs-category-header). */
 const HEADER_HEIGHT_PX = 36;
 /** Default wrapper margin-bottom when computed style is unavailable. */
@@ -35,6 +36,8 @@ interface CategoryGapPreviewState {
   active: boolean;
   indicator: HTMLElement | null;
   indicatorTimeout: number | undefined;
+  /** Blank header-box placeholder for an empty (0-category) target container. */
+  emptyPlaceholder: HTMLElement | null;
   /** Scroll container holding the preview. */
   container: HTMLElement | null;
   /**
@@ -55,6 +58,7 @@ function getState(doc: Document): CategoryGapPreviewState {
     active: false,
     indicator: null,
     indicatorTimeout: undefined,
+    emptyPlaceholder: null,
     container: null,
     headerOffsetTop: 0,
   };
@@ -76,7 +80,9 @@ function getCategoryWrappers(container: Element): HTMLElement[] {
  */
 function getShiftableChildren(container: Element): HTMLElement[] {
   return (Array.from(container.children) as HTMLElement[]).filter(
-    (el) => !el.classList.contains(INDICATOR_CLASS),
+    (el) =>
+      !el.classList.contains(INDICATOR_CLASS) &&
+      !el.classList.contains(EMPTY_PLACEHOLDER_CLASS),
   );
 }
 
@@ -143,6 +149,10 @@ export function applyCategoryGapPreview(
   const container = targetWrapper.parentElement;
   if (!container) return;
   const state = getState(doc);
+  if (state.emptyPlaceholder) {
+    state.emptyPlaceholder.remove();
+    state.emptyPlaceholder = null;
+  }
   const wrappers = getCategoryWrappers(container);
   const targetIndex = wrappers.indexOf(targetWrapper);
   if (targetIndex < 0) return;
@@ -230,7 +240,7 @@ export function applyCategoryGapPreview(
     immediateIndicator.style.setProperty("--vt-indicator-scale", "1");
     immediateIndicator.style.opacity = "1";
 
-    void container.offsetHeight;
+    void (container as HTMLElement).offsetHeight;
     for (const s of saved) {
       if (s.value) s.el.style.setProperty("transition", s.value, s.priority);
       else s.el.style.removeProperty("transition");
@@ -248,6 +258,90 @@ export function applyCategoryGapPreview(
     container.appendChild(indicator);
     state.indicator = indicator;
     // Commit the collapsed, transparent state before growing from the middle.
+    void indicator.offsetHeight;
+  }
+  indicator.style.top = topStr;
+  indicator.style.setProperty("--vt-indicator-scale", "1");
+  indicator.style.opacity = "1";
+}
+
+/**
+ * Category-gap preview for a container that has ZERO category wrappers (only
+ * the uncategorized drop-zone and/or a separator): shifts all flow children
+ * down by one header pitch, draws a blank category-header placeholder box in
+ * the opened gap and places the insertion/divider bar right below that header
+ * box (between the future category and the uncategorized items).
+ *
+ * `getCategoryGapInsertBefore` returns `null` (append as the only category)
+ * and `getCategoryGapLandingRect` / `clearCategoryGapPreview` work unchanged.
+ */
+export function applyEmptyCategoryGapPreview(
+  doc: Document,
+  container: HTMLElement,
+  pitchPx = HEADER_HEIGHT_PX + DEFAULT_MARGIN_BOTTOM_PX,
+): void {
+  if (!container?.isConnected) return;
+  const state = getState(doc);
+  cancelIndicatorTimeout(doc, state);
+
+  const shiftables = getShiftableChildren(container);
+  const firstShifted = shiftables[0] ?? null;
+  const desired = new Set<Element>(shiftables);
+  for (const el of state.shifted) {
+    if (!desired.has(el)) removeShift(el);
+  }
+  for (const el of shiftables) applyShift(el, pitchPx);
+  state.shifted = new Set<Element>(shiftables);
+  state.gapBefore = firstShifted;
+  state.active = true;
+  state.container = container;
+
+  const mt = firstShifted
+    ? computedMarginPx(doc, firstShifted, "margin-top", 0)
+    : 0;
+  const headerOffsetTop = firstShifted
+    ? firstShifted.offsetTop - mt
+    : (container.clientTop || 0) + 2;
+  state.headerOffsetTop = headerOffsetTop;
+
+  // Blank category-header placeholder (purely visual, never hit-tested).
+  let placeholder = state.emptyPlaceholder;
+  if (!placeholder || !placeholder.isConnected) {
+    placeholder = doc.createElement("div");
+    placeholder.className = EMPTY_PLACEHOLDER_CLASS;
+    placeholder.style.cssText = [
+      "position:absolute",
+      "left:6px",
+      "right:6px",
+      `height:${HEADER_HEIGHT_PX}px`,
+      "box-sizing:border-box",
+      "border-radius:6px",
+      "background:var(--material-hover, rgba(0, 0, 0, 0.04))",
+      "border:1px dashed var(--vt-drop-outline-color, rgba(120, 120, 120, 0.55))",
+      "pointer-events:none",
+      "z-index:5",
+      "transition:top 0.18s var(--vt-drag-spring), opacity 0.14s ease",
+    ].join(";");
+    container.appendChild(placeholder);
+    state.emptyPlaceholder = placeholder;
+    // Start at target slot without a slide-in from 0 on first mount.
+    placeholder.style.top = `${headerOffsetTop}px`;
+    placeholder.style.opacity = "0";
+    void placeholder.offsetHeight;
+  }
+  placeholder.style.top = `${headerOffsetTop}px`;
+  placeholder.style.opacity = "1";
+
+  // Divider / insertion bar directly under the blank header slot.
+  const topStr = `${headerOffsetTop + HEADER_HEIGHT_PX}px`;
+  let indicator = state.indicator;
+  if (!indicator || !indicator.isConnected) {
+    indicator = doc.createElement("div");
+    indicator.className = INDICATOR_CLASS;
+    indicator.style.top = topStr;
+    indicator.style.setProperty("--vt-indicator-scale", "0");
+    container.appendChild(indicator);
+    state.indicator = indicator;
     void indicator.offsetHeight;
   }
   indicator.style.top = topStr;
@@ -286,6 +380,17 @@ export function clearCategoryGapPreview(doc: Document, animate = true): void {
   state.shifted.clear();
   state.gapBefore = null;
   state.active = false;
+
+  const placeholder = state.emptyPlaceholder;
+  state.emptyPlaceholder = null;
+  if (placeholder) {
+    if (!animate) {
+      placeholder.remove();
+    } else {
+      placeholder.style.opacity = "0";
+      doc.defaultView?.setTimeout(() => placeholder.remove(), INDICATOR_FADE_MS);
+    }
+  }
 
   cancelIndicatorTimeout(doc, state);
   const indicator = state.indicator;

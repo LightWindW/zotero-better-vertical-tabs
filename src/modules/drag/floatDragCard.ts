@@ -45,7 +45,10 @@
  */
 
 import { isDarkMode } from "../render/colorUtils";
-import { setCategoryHandoffRenderHold } from "../render/dragRenderGate";
+import {
+  setCategoryHandoffRenderHold,
+  takeDeferredRender,
+} from "../render/dragRenderGate";
 import {
   cancelCategoryCollapseAnimation,
   toggleCategoryCollapseAnimated,
@@ -277,7 +280,9 @@ export function scaleBoxShadowAlpha(boxShadow: string, factor: number): string {
     .join(", ");
 }
 
-function parseCssColorRgba(color: string): [number, number, number, number] | null {
+function parseCssColorRgba(
+  color: string,
+): [number, number, number, number] | null {
   const c = (color || "").trim().toLowerCase();
   if (!c) return null;
   if (c === "transparent") return [0, 0, 0, 0];
@@ -291,7 +296,8 @@ function parseCssColorRgba(color: string): [number, number, number, number] | nu
     if (parts.length < 3) return null;
     const rgb = parts.slice(0, 3).map((p) => parseFloat(p));
     const a = parts.length >= 4 ? parseFloat(parts[3]) : 1;
-    if (rgb.some((n) => !Number.isFinite(n)) || !Number.isFinite(a)) return null;
+    if (rgb.some((n) => !Number.isFinite(n)) || !Number.isFinite(a))
+      return null;
     return [rgb[0], rgb[1], rgb[2], a];
   }
   if (c.startsWith("#")) {
@@ -990,7 +996,8 @@ function prepareOriginalRowCard(
   if (win?.getComputedStyle) {
     const cs = win.getComputedStyle(sourceRow);
     if (cs) {
-      sourceBgColor = cs.getPropertyValue("background-color") || cs.backgroundColor || "";
+      sourceBgColor =
+        cs.getPropertyValue("background-color") || cs.backgroundColor || "";
       for (const p of boxProps) {
         const v = cs.getPropertyValue(p);
         if (v) captured.set(p, v);
@@ -1199,6 +1206,7 @@ function createCategoryDragItemsSkirt(
   // `#SIDEBAR_ID` has no transform/filter, so `position: fixed` positions in
   // viewport coordinates and is not clipped by its overflow:hidden.
   const host = doc.getElementById(SIDEBAR_ID_LITERAL) || doc.documentElement;
+  if (!host) return;
   host.appendChild(panel);
 
   card.categorySkirt = {
@@ -1249,7 +1257,8 @@ function stepCategorySkirt(
   const y = card.posY + skirt.headerHeight * card.posScale;
   skirt.panel.style.transform = `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(card.posScale)})`;
   skirt.panel.style.height = `${round2(h)}px`;
-  skirt.panel.style.backgroundColor = card.surface?.backgroundColor || skirt.bgColor;
+  skirt.panel.style.backgroundColor =
+    card.surface?.backgroundColor || skirt.bgColor;
   if (card.surface) {
     skirt.panel.style.boxShadow = scaleBoxShadowAlpha(
       card.surface.boxShadow,
@@ -1518,7 +1527,10 @@ export function startFloatDrag(
 
   const nowMs = win?.performance?.now() ?? Date.now();
   const cards: FloatCardLayer[] = [];
-  if (!reducedMotion) {
+  // ALWAYS build the floating follow cards — even under prefers-reduced-motion.
+  // Native drag image is suppressed above with a transparent canvas; skipping
+  // card creation under reduced motion would leave NO follow rectangle at all.
+  {
     // Layer 0 is ALWAYS the original row/header node itself. Frame 0 starts at
     // exact sourceRect geometry with TEXT opacity 1 while ONLY the white rounded
     // surface + shadow ease-out fade in (position locked; text never fades).
@@ -1565,9 +1577,9 @@ export function startFloatDrag(
             topInfo.sourceBgColor,
             topCard.surface.backgroundColor,
           );
-    applyCardSurfaceAlpha(topCard, 0);
+    applyCardSurfaceAlpha(topCard, reducedMotion ? 1 : 0);
     cards.push(topCard);
-    if (kind === "category") {
+    if (kind === "category" && !reducedMotion) {
       createCategoryDragItemsSkirt(doc, topCard, nowMs);
     }
 
@@ -1750,6 +1762,14 @@ export function startFloatDrag(
           now,
         );
       }
+      // Direct event-driven pose update: keeps the card following 1:1 and its
+      // surface painted even when Gecko's modal drag loop throttles rAF (as can
+      // happen in freshly opened main windows). Never let an error escape here.
+      try {
+        applyFollowFrame(now);
+      } catch {
+        // Ignore per-frame pose errors; next drag/dragover retries.
+      }
     },
     onBubbleDragOver: (ev: Event) => {
       if (state.finishing) return;
@@ -1809,73 +1829,89 @@ export function startFloatDrag(
     },
   };
 
+  const applyFollowFrame = (now: number): void => {
+    if (state.finishing || (doc as any)[STATE_KEY] !== state) return;
+    state.lastTickMs = now;
+    if (state.startedAtMs <= 0) state.startedAtMs = now;
+    const elapsed = Math.max(0, now - state.startedAtMs);
+
+    // Pointer position is NEVER low-pass filtered (1:1 hand tracking).
+    // Under reducedMotion offsets stay (0,0) and surface stays fully opaque —
+    // only position follows the pointer, no entrance/fade motion.
+    const { offX, offY } = reducedMotion
+      ? { offX: 0, offY: 0 }
+      : computeEntranceOffsets(elapsed);
+    state.offX = offX;
+    state.offY = offY;
+    const surfaceAlpha = reducedMotion
+      ? 1
+      : computeEntranceSurfaceOpacity(elapsed);
+    const basePose = computeFloatCardPose(
+      state.pointerX,
+      state.pointerY,
+      state.grabX,
+      state.grabY,
+      FLOAT_CARD_SCALE,
+      state.offX,
+      state.offY,
+    );
+    for (const c of state.cards) {
+      if (!c.el.isConnected) continue;
+      // Extra flight-only layers share the deepest visible stack pose so
+      // they stay hidden behind it during the drag and start their release
+      // flight from the release position.
+      const poseLayer = Math.min(c.layer, MAX_STACK_CARDS - 1);
+      const target = computeStackedCardPose(basePose, poseLayer);
+      let x = target.x;
+      let y = target.y;
+      // Deeper selected rows visibly travel from their original slots into
+      // the pointer stack instead of remaining/fading at the origin. Each
+      // deeper layer starts slightly later so they fan in selection order.
+      if (c.layer > 0 && !reducedMotion) {
+        const delay = Math.min(90, (c.layer - 1) * 30);
+        const gather = easeOutCubic(
+          Math.min(1, Math.max(0, elapsed - delay) / STACK_GATHER_MS),
+        );
+        if (gather < 1) {
+          x = c.sourceRect.left + (target.x - c.sourceRect.left) * gather;
+          y = c.sourceRect.top + (target.y - c.sourceRect.top) * gather;
+        }
+      }
+      c.posX = x;
+      c.posY = y;
+      c.posScale = target.scale;
+      c.el.style.transform = `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(target.scale)})`;
+      applyCardSurfaceAlpha(c, c.layer > 0 || reducedMotion ? 1 : surfaceAlpha);
+      if (c.categorySkirt) {
+        stepCategorySkirt(c, now, surfaceAlpha);
+      }
+    }
+  };
+
   (doc as any)[STATE_KEY] = state;
   doc.addEventListener("drag", state.onMove, true);
   doc.addEventListener("dragover", state.onMove, true);
   doc.addEventListener("dragover", state.onBubbleDragOver, false);
   doc.addEventListener("drop", state.onCaptureDrop, true);
 
+  // Initial paint immediately (don't leave top card at surfaceAlpha 0 waiting
+  // for a rAF that a modal drag loop might delay).
+  applyFollowFrame(nowMs);
+
   if (cards.length && win) {
     const tick = (ts?: number) => {
       if (state.finishing || (doc as any)[STATE_KEY] !== state) return;
       const now = ts ?? win.performance?.now() ?? Date.now();
-      state.lastTickMs = now;
-      if (state.startedAtMs <= 0) state.startedAtMs = now;
-      const elapsed = Math.max(0, now - state.startedAtMs);
       if (state.debug) {
         if (state.debug.lastRafMs > 0) {
           state.debug.rafIntervals.push(now - state.debug.lastRafMs);
         }
         state.debug.lastRafMs = now;
       }
-
-      // Pointer position is NEVER low-pass filtered (1:1 hand tracking).
-      // Offsets stay (0,0) while the surface+shadow ease-out fade runs so the
-      // card never shifts position when its shadow appears; afterwards they
-      // ease-out to the final (12, -8) pull/lift target.
-      const { offX, offY } = computeEntranceOffsets(elapsed);
-      state.offX = offX;
-      state.offY = offY;
-      const surfaceAlpha = computeEntranceSurfaceOpacity(elapsed);
-      const basePose = computeFloatCardPose(
-        state.pointerX,
-        state.pointerY,
-        state.grabX,
-        state.grabY,
-        FLOAT_CARD_SCALE,
-        state.offX,
-        state.offY,
-      );
-      for (const c of state.cards) {
-        if (!c.el.isConnected) continue;
-        // Extra flight-only layers share the deepest visible stack pose so
-        // they stay hidden behind it during the drag and start their release
-        // flight from the release position.
-        const poseLayer = Math.min(c.layer, MAX_STACK_CARDS - 1);
-        const target = computeStackedCardPose(basePose, poseLayer);
-        let x = target.x;
-        let y = target.y;
-        // Deeper selected rows visibly travel from their original slots into
-        // the pointer stack instead of remaining/fading at the origin. Each
-        // deeper layer starts slightly later so they fan in selection order.
-        if (c.layer > 0) {
-          const delay = Math.min(90, (c.layer - 1) * 30);
-          const gather = easeOutCubic(
-            Math.min(1, Math.max(0, elapsed - delay) / STACK_GATHER_MS),
-          );
-          if (gather < 1) {
-            x = c.sourceRect.left + (target.x - c.sourceRect.left) * gather;
-            y = c.sourceRect.top + (target.y - c.sourceRect.top) * gather;
-          }
-        }
-        c.posX = x;
-        c.posY = y;
-        c.posScale = target.scale;
-        c.el.style.transform = `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(target.scale)})`;
-        applyCardSurfaceAlpha(c, c.layer > 0 ? 1 : surfaceAlpha);
-        if (c.categorySkirt) {
-          stepCategorySkirt(c, now, surfaceAlpha);
-        }
+      try {
+        applyFollowFrame(now);
+      } catch {
+        // Keep the rAF chain alive even if one frame's paint fails.
       }
       state.rafId = win.requestAnimationFrame(tick);
     };
@@ -2127,6 +2163,9 @@ function placeOriginalRowBack(
           cancelCategoryCollapseAnimation(wrapper, { reset: true });
           wrapper.classList.add("collapsed");
           items.style.height = "0px";
+          // Commit the 0px start height before measuring inside the animated
+          // toggle so startHeight is guaranteed to be 0.
+          void items.offsetHeight;
           toggleCategoryCollapseAnimated(doc, wrapper);
         }
       }
@@ -2390,9 +2429,17 @@ function pinCategorySlotBox(
   const mb = parseFloat(mbRaw);
   wrapper.classList.add("collapsed", "vt-drag-return-slot");
   wrapper.style.setProperty("box-sizing", "border-box", "important");
-  wrapper.style.setProperty("height", `${round2(c.sourceRect.height)}px`, "important");
+  wrapper.style.setProperty(
+    "height",
+    `${round2(c.sourceRect.height)}px`,
+    "important",
+  );
   wrapper.style.setProperty("min-height", "0px", "important");
-  wrapper.style.setProperty("max-height", `${round2(c.sourceRect.height)}px`, "important");
+  wrapper.style.setProperty(
+    "max-height",
+    `${round2(c.sourceRect.height)}px`,
+    "important",
+  );
   wrapper.style.setProperty(
     "margin-top",
     `${Number.isFinite(mt) ? mt : 0}px`,
@@ -2625,7 +2672,7 @@ function pinLibrarySlotBox(
     // If it is still expanded, a newer drag already owns it: leave both the
     // gap and its scroll-free override untouched.
     const currentHeight = spacer
-      ? parseFloat(win?.getComputedStyle(spacer).height || "0") || 0
+      ? parseFloat(win?.getComputedStyle(spacer)?.height || "0") || 0
       : 0;
     if (currentHeight >= 0.5) return;
     if (spacer) {
@@ -2730,7 +2777,7 @@ function pinLibrarySlotBox(
     proxy.style.setProperty("margin-bottom", `${mb}px`, "important");
     proxy.style.setProperty("height", `${targetH}px`, "important");
 
-    for (const row of Array.from(
+    for (const row of Array.from<HTMLElement>(
       list.querySelectorAll(":scope > .vt-drop-preview-shift"),
     )) {
       row.classList.remove("vt-drop-preview-shift");
@@ -2845,12 +2892,20 @@ function pinLibrarySlotBox(
     for (const s of siblings) {
       if (!s.el.isConnected) continue;
       if (s.savedTransition) {
-        s.el.style.setProperty("transition", s.savedTransition, s.savedTransitionPriority);
+        s.el.style.setProperty(
+          "transition",
+          s.savedTransition,
+          s.savedTransitionPriority,
+        );
       } else {
         s.el.style.removeProperty("transition");
       }
       if (s.savedTransform) {
-        s.el.style.setProperty("transform", s.savedTransform, s.savedTransformPriority);
+        s.el.style.setProperty(
+          "transform",
+          s.savedTransform,
+          s.savedTransformPriority,
+        );
       } else {
         s.el.style.removeProperty("transform");
       }
@@ -2864,7 +2919,11 @@ function pinLibrarySlotBox(
       "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
       "important",
     );
-    s.el.style.setProperty("transform", "translate3d(0px, 0px, 0)", "important");
+    s.el.style.setProperty(
+      "transform",
+      "translate3d(0px, 0px, 0)",
+      "important",
+    );
   }
 
   const cleanupTimer = win?.setTimeout(() => {
@@ -2944,7 +3003,20 @@ export function finishFloatDrag(
   if (state.kind === "category") {
     doc
       .querySelectorAll(".vertical-tabs-category-gap-indicator")
-      .forEach((el) => el.remove());
+      .forEach((el: Element) => el.remove());
+  }
+  // Item LAND: render the committed (new-order) data SYNCHRONOUSLY right now,
+  // BEFORE pinning the render hold and while isFloatDragActive(doc) is still
+  // true (STATE_KEY still set). Fresh real rows now exist at their exact final
+  // slots; release cascades are skipped underneath the flying card and a
+  // previously-collapsed drop target is kept open via the built-in
+  // expandCategoryForDropFlight/collapseCategoryAfterDropFlight path.
+  if (state.kind === "item" && outcome === "land") {
+    try {
+      (doc as any).__verticalTabsRenderSyncNow?.();
+    } catch {
+      // Fall back to existing preview geometry if synchronous render fails.
+    }
   }
   state.finishing = true;
   // If the user releases within the items-fold window, return the real items
@@ -2958,7 +3030,7 @@ export function finishFloatDrag(
   // (which otherwise unlocks isDragRenderLocked), so without this hold a parked
   // render or async saveData's data-changed rebuilds innerHTML mid-flight and
   // destroys the stationary placeholder before the header arrives.
-  if (state.kind === "category") {
+  if (state.kind === "category" || state.kind === "item") {
     setCategoryHandoffRenderHold(doc, true);
   }
 
@@ -3005,7 +3077,8 @@ export function finishFloatDrag(
   // release frame so it stays put until the flying card arrives.
   if (state.kind === "library") {
     for (const c of state.cards) {
-      if (c.isOriginalNode) pinLibrarySlotBox(doc, c, state, outcome === "land");
+      if (c.isOriginalNode)
+        pinLibrarySlotBox(doc, c, state, outcome === "land");
     }
   }
 
@@ -3037,10 +3110,19 @@ export function finishFloatDrag(
     if ((doc as any)[STATE_KEY] === state) {
       delete (doc as any)[STATE_KEY];
     }
-    if (state.kind === "category") {
-      // Release the render hold BEFORE onComplete so its flushDeferredRender
-      // (and any late data-changed) can rebuild cleanly from persisted data.
+    if (state.kind === "category" || state.kind === "item") {
+      // Release the render hold BEFORE onComplete.
       setCategoryHandoffRenderHold(doc, false);
+      if (outcome === "land") {
+        // The DOM already landed in the new order (item LAND rendered it
+        // synchronously at release; category LAND moved the pinned wrapper to
+        // its exact post-reorder DOM slot). Swallow the deferred render parked
+        // during flight so onComplete's flushDeferredRender does NOT rebuild
+        // innerHTML one frame later — which used to make item rows pop back to
+        // their old slot or instantly wipe the just-started category unfold
+        // animation. Any later persist data-changed render still runs normally.
+        takeDeferredRender(doc);
+      }
     }
     if (state.debug && win) {
       const report = buildDragDebugReport(state.debug, state.kind);
@@ -3206,19 +3288,18 @@ export function finishFloatDrag(
       const prev = state.targets[c.layer];
       const t = computeTargetFor(c);
       const nextRow = t.row || (prev?.row?.isConnected ? prev.row : null);
-      const rect =
-        c.staticTargetRect
-          ? { ...c.staticTargetRect }
-          : updateRects
-            ? nextRow && !t.row
-              ? (() => {
-                  const rr = nextRow.getBoundingClientRect();
-                  return { left: rr.left, top: rr.top };
-                })()
-              : t.rect
-            : prev?.rect
-              ? { ...prev.rect }
-              : initialTargetRectFor(c);
+      const rect = c.staticTargetRect
+        ? { ...c.staticTargetRect }
+        : updateRects
+          ? nextRow && !t.row
+            ? (() => {
+                const rr = nextRow.getBoundingClientRect();
+                return { left: rr.left, top: rr.top };
+              })()
+            : t.rect
+          : prev?.rect
+            ? { ...prev.rect }
+            : initialTargetRectFor(c);
       state.targets[c.layer] = {
         rect,
         row: nextRow,
@@ -3364,11 +3445,7 @@ export function finishFloatDrag(
         let needRefresh = false;
         for (const c of liveCards) {
           if (c.completed) continue;
-          if (
-            state.kind === "library" &&
-            c.proxy &&
-            c.proxy.isConnected
-          ) {
+          if (state.kind === "library" && c.proxy && c.proxy.isConnected) {
             const r = c.proxy.getBoundingClientRect();
             state.targets[c.layer].rect = { left: r.left, top: r.top };
           } else if (c.targetRow && c.targetRow.isConnected) {
@@ -3520,4 +3597,673 @@ function isRowInSidebar(el: HTMLElement): boolean {
   return !!el.closest(
     "#better-vertical-tabs-vertical-tabs-sidebar, .vertical-tabs-library-tabs",
   );
+}
+
+/**
+ * Build an unmounted card template for a drag that may cross into ANOTHER main
+ * window. Must be called in the SOURCE window's dragstart CAPTURE phase, before
+ * `startFloatDrag` turns `sourceRow` into the floating node (so rect and
+ * computed styles reflect the pristine sidebar row). The returned element is
+ * never attached to the source DOM; the target window mounts its own copy via
+ * `targetDoc.importNode(template, true)` (HTML5 DnD events only fire in the
+ * source document, and a fixed node in the source DOM would be clipped at the
+ * OS window boundary once the cursor enters the target window).
+ */
+export function createCrossWindowCardTemplate(
+  doc: Document,
+  sourceRow: HTMLElement,
+  kind: FloatKind,
+  layer = 0,
+): {
+  template: HTMLElement;
+  width: number;
+  height: number;
+  grabRectLeft: number;
+  grabRectTop: number;
+} {
+  const rect = sourceRow.getBoundingClientRect();
+  const card = buildDecorativeClone(doc, sourceRow, rect, layer);
+  const wrapper =
+    kind === "category"
+      ? (sourceRow.closest(".vertical-tabs-category") as HTMLElement | null)
+      : null;
+  const bgOverride =
+    kind === "category"
+      ? computeCategoryCardBackground(doc, wrapper)
+      : computeItemCardBackgroundOverride(
+          sourceRow.classList.contains("active"),
+          isDarkMode(doc),
+        );
+  if (kind === "category") {
+    card.classList.add("vt-drag-float-category");
+  }
+  if (bgOverride) card.style.setProperty(FLOAT_CARD_BG_VAR, bgOverride);
+  card.style.left = "0px";
+  card.style.top = "0px";
+  card.style.position = "fixed";
+  card.style.opacity = "1";
+  card.style.visibility = "visible";
+  card.style.transition = "none";
+  card.style.transform = "none";
+  card.style.pointerEvents = "none";
+  return {
+    template: card,
+    width: rect.width,
+    height: rect.height,
+    grabRectLeft: rect.left,
+    grabRectTop: rect.top,
+  };
+}
+
+/**
+ * Temporarily hide / re-show window A's active native float cards (and an
+ * expanded category's items skirt) without tearing down its float state.
+ *
+ * Used while an HTML5 drag has moved into ANOTHER main window B: A's native
+ * float card would otherwise freeze at its last position inside A and remain
+ * visible there alongside B's own following card. Hiding via CSS `visibility`
+ * keeps the drag source node connected and laid out so Gecko still delivers
+ * `drag` / `dragend` to it, and A's local cancel-flight can resume seamlessly.
+ */
+export function setFloatDragCardHidden(doc: Document, hidden: boolean): void {
+  const state = getState(doc);
+  if (!state || state.finishing) return;
+  for (const c of state.cards) {
+    if (c.el.isConnected) {
+      if (hidden) {
+        c.el.style.visibility = "hidden";
+      } else if (c.layer < MAX_STACK_CARDS) {
+        c.el.style.visibility = "visible";
+      }
+    }
+    const skirtPanel = c.categorySkirt?.panel;
+    if (skirtPanel && skirtPanel.isConnected) {
+      skirtPanel.style.visibility = hidden ? "hidden" : "visible";
+    }
+  }
+}
+
+export interface CrossWindowCardFlightLayer {
+  card: HTMLElement;
+  startX: number;
+  startY: number;
+  fallbackRect: { left: number; top: number; width?: number };
+  resolveTargetRow?: () => HTMLElement | null;
+}
+
+export interface CrossWindowCardFlightOptions {
+  /** Current card border-box top-left in target window client coordinates. */
+  startX: number;
+  startY: number;
+  /** Stationary slot rect computed from the active preview at drop release. */
+  fallbackRect: { left: number; top: number; width?: number };
+  kind: FloatKind;
+  /**
+   * Optional live lookup of the freshly inserted/moved target row in B. Once
+   * present, its live rect drives the flight (smoothly rebased) and the row is
+   * hidden underneath the flying card until arrival — identical to local land.
+   */
+  resolveTargetRow?: () => HTMLElement | null;
+  /** Extra stack layers (multi-select item drag) flying alongside the top card. */
+  additionalLayers?: CrossWindowCardFlightLayer[];
+  /**
+   * Resolves once target B's tab transfer + layout commit have rendered the real
+   * rows. Until BOTH the flight has arrived AND this promise has settled, the
+   * card PARKS at the target slot (never vanishes early into an empty slot).
+   */
+  commitReady?: Promise<void>;
+  /** Runs exactly once after clone cards are removed and target rows restored. */
+  onFinish?: () => void;
+}
+
+/**
+ * Fly target window cross-window clone cards (1 top card + optional multi-drag
+ * stack layers) from the release point into their destination slots using the
+ * local release-flight curve (`FLOAT_FLIGHT_EASE_OUT_MS` cubic ease-out) while
+ * keeping the card surface solid so the card visibly moves into the slot:
+ * 1. Card flies from its current cursor position to the target slot rect (or
+ *    the live target row once commit renders it).
+ * 2. On arrival it PARKS at that slot if async tab transfer / persistence is
+ *    still running — it is NEVER removed early while the real row is missing.
+ * 3. Once BOTH flight and commit are done, in ONE pre-paint turn: real rows are
+ *    unhidden and clone cards are removed (zero blank frame, zero double text).
+ * Runs even when `prefers-reduced-motion` is set: cross-window release landing
+ * is the primary visual handoff and must not collapse into an instant vanish.
+ *
+ * Returns an immediate-finish handle (safe to call multiple times): removes
+ * all clone cards, restores every hidden target row and calls `onFinish`.
+ */
+export function flyCrossWindowCardToTarget(
+  doc: Document,
+  card: HTMLElement,
+  options: CrossWindowCardFlightOptions,
+): () => void {
+  const win = doc.defaultView;
+
+  const layerInputs: CrossWindowCardFlightLayer[] = [
+    {
+      card,
+      startX: options.startX,
+      startY: options.startY,
+      fallbackRect: options.fallbackRect,
+      resolveTargetRow: options.resolveTargetRow,
+    },
+    ...(options.additionalLayers || []),
+  ];
+
+  const surfaces = new Map<HTMLElement, CardSurfacePaint | null>();
+  for (const l of layerInputs) {
+    surfaces.set(
+      l.card,
+      win && l.card ? captureCardSurface(win, l.card) : null,
+    );
+  }
+
+  const hiddenRows = new Set<HTMLElement>();
+  let done = false;
+  let flightDone = false;
+  let commitDone = !options.commitReady;
+  let rafId: number | null = null;
+  let safetyTimer: number | undefined;
+
+  const unhideRow = (row: HTMLElement) => {
+    if (row.hasAttribute(HIDDEN_ROW_ATTR)) {
+      row.style.removeProperty("visibility");
+      row.removeAttribute(HIDDEN_ROW_ATTR);
+    }
+  };
+
+  const finishNow = (force: boolean) => {
+    if (done) return;
+    if (!force && (!flightDone || !commitDone)) return;
+    done = true;
+    if (win) {
+      if (rafId !== null) win.cancelAnimationFrame(rafId);
+      rafId = null;
+      if (safetyTimer !== undefined) win.clearTimeout(safetyTimer);
+      safetyTimer = undefined;
+    }
+    for (const row of hiddenRows) unhideRow(row);
+    hiddenRows.clear();
+    unhideMarkedRows(doc);
+    for (const l of layerInputs) l.card?.remove();
+    try {
+      options.onFinish?.();
+    } catch {
+      // Finish callback must never leave cleanup half-done.
+    }
+  };
+
+  const finishHandle = () => finishNow(true);
+
+  if (!win || !card?.isConnected) {
+    finishNow(true);
+    return finishHandle;
+  }
+
+  const startWidthByCard = new Map<HTMLElement, number>();
+  for (const l of layerInputs) {
+    const inlineW = Number.parseFloat(l.card?.style.width || "");
+    const measuredW =
+      l.card?.offsetWidth || l.card?.getBoundingClientRect().width || 0;
+    startWidthByCard.set(l.card, inlineW > 0 ? inlineW : measuredW || 1);
+  }
+
+  const layers = layerInputs
+    .filter((l) => l.card)
+    .map((l) => {
+      const startWidth = startWidthByCard.get(l.card) || 1;
+      const targetWidth =
+        l.fallbackRect.width && l.fallbackRect.width > 0
+          ? l.fallbackRect.width
+          : startWidth;
+      return {
+        ...l,
+        track: {
+          startX: l.startX,
+          startY: l.startY,
+          targetX: l.fallbackRect.left,
+          targetY: l.fallbackRect.top,
+          startWidth,
+          targetWidth,
+        },
+      };
+    });
+
+  for (const l of layers) {
+    l.card.style.pointerEvents = "none";
+    l.card.style.transition = "none";
+    l.card.style.opacity = "1";
+    l.card.style.visibility = "visible";
+    // Keep title/icon contents clipped inside the rounded rect as its width
+    // smoothly adapts from source A's sidebar width to target B's width.
+    l.card.style.overflow = "hidden";
+  }
+
+  /** Measure live target rows, hide them under the card and drop stale ones. */
+  const resolveLayerTargets = (): Map<
+    HTMLElement,
+    { left: number; top: number; width: number }
+  > => {
+    const targets = new Map<
+      HTMLElement,
+      { left: number; top: number; width: number }
+    >();
+    const activeRows = new Set<HTMLElement>();
+    for (const l of layers) {
+      const fallbackW =
+        l.fallbackRect.width && l.fallbackRect.width > 0
+          ? l.fallbackRect.width
+          : (startWidthByCard.get(l.card) ?? 1);
+      let target = {
+        left: l.fallbackRect.left,
+        top: l.fallbackRect.top,
+        width: fallbackW,
+      };
+      const row = l.resolveTargetRow?.() ?? null;
+      if (row && row.isConnected && row !== l.card) {
+        normalizeTargetRowForMeasurement(row);
+        const r = row.getBoundingClientRect();
+        target = {
+          left: r.left,
+          top: r.top,
+          width: r.width > 0 ? r.width : fallbackW,
+        };
+        activeRows.add(row);
+      }
+      targets.set(l.card, target);
+    }
+    for (const row of Array.from(hiddenRows)) {
+      if (!activeRows.has(row) || !row.isConnected) {
+        unhideRow(row);
+        hiddenRows.delete(row);
+      }
+    }
+    for (const row of activeRows) {
+      if (!row.hasAttribute(HIDDEN_ROW_ATTR)) {
+        row.style.visibility = "hidden";
+        row.setAttribute(HIDDEN_ROW_ATTR, "1");
+      }
+      hiddenRows.add(row);
+    }
+    return targets;
+  };
+
+  if (options.commitReady) {
+    void options.commitReady.then(
+      () => {
+        commitDone = true;
+        finishNow(false);
+      },
+      () => {
+        commitDone = true;
+        finishNow(false);
+      },
+    );
+  }
+
+  const flightStartMs = win.performance?.now() ?? Date.now();
+
+  const flightTick = (ts?: number) => {
+    if (done) return;
+    const now = ts ?? win.performance?.now() ?? Date.now();
+    const elapsed = Math.max(0, now - flightStartMs);
+    const eased = computeFlightProgress(elapsed);
+    const surfaceFadeFactor = computeFlightOpacity(elapsed);
+    const targets = resolveLayerTargets();
+
+    for (const l of layers) {
+      const target = targets.get(l.card) ?? {
+        left: l.fallbackRect.left,
+        top: l.fallbackRect.top,
+        width: l.track.targetWidth,
+      };
+      const track = l.track;
+      let pos: { x: number; y: number };
+      let width = track.targetWidth;
+
+      if (elapsed < FLOAT_FLIGHT_EASE_OUT_MS) {
+        if (
+          Math.abs(target.left - track.targetX) > 0.05 ||
+          Math.abs(target.top - track.targetY) > 0.05
+        ) {
+          const curPos = computeFlightPosition(
+            track.startX,
+            track.startY,
+            track.targetX,
+            track.targetY,
+            eased,
+          );
+          const rebased = rebaseFlightOrigin(
+            curPos.x,
+            curPos.y,
+            target.left,
+            target.top,
+            eased,
+          );
+          track.startX = rebased.startX;
+          track.startY = rebased.startY;
+        }
+        track.targetX = target.left;
+        track.targetY = target.top;
+        pos = computeFlightPosition(
+          track.startX,
+          track.startY,
+          track.targetX,
+          track.targetY,
+          eased,
+        );
+
+        // Smooth width adaptation with the same rebasing rule so the card's
+        // current width never jumps when the live target row first appears.
+        if (Math.abs(target.width - track.targetWidth) > 0.05) {
+          const curW =
+            track.startWidth + (track.targetWidth - track.startWidth) * eased;
+          track.startWidth =
+            eased < 0.999 ? (curW - target.width * eased) / (1 - eased) : curW;
+        }
+        track.targetWidth = target.width;
+        width =
+          track.startWidth + (track.targetWidth - track.startWidth) * eased;
+      } else {
+        // Arrived but commit still pending: PARK cleanly at the live target slot.
+        flightDone = true;
+        track.targetX = target.left;
+        track.targetY = target.top;
+        track.startWidth = target.width;
+        track.targetWidth = target.width;
+        pos = { x: target.left, y: target.top };
+        width = target.width;
+      }
+
+      if (l.card.isConnected) {
+        l.card.style.transform = `translate3d(${round2(pos.x)}px, ${round2(pos.y)}px, 0) scale(1)`;
+        l.card.style.width = `${round2(Math.max(1, width))}px`;
+        l.card.style.opacity = "1";
+        const surface = surfaces.get(l.card);
+        if (surface) {
+          const p = computeSurfacePaintAtAlpha(
+            surface,
+            elapsed < FLOAT_FLIGHT_EASE_OUT_MS ? surfaceFadeFactor : 1,
+            true,
+          );
+          l.card.style.backgroundColor = p.backgroundColor;
+          l.card.style.boxShadow = p.boxShadow;
+          l.card.style.outlineColor = p.outlineColor;
+        }
+      }
+    }
+
+    if (elapsed >= FLOAT_FLIGHT_EASE_OUT_MS) {
+      flightDone = true;
+      finishNow(false);
+      if (done) return;
+    }
+    rafId = win.requestAnimationFrame(flightTick);
+  };
+
+  // Generous backstop: commit transfers must never cut the card off mid-landing,
+  // only a truly stalled commit force-finishes the handoff cleanly.
+  safetyTimer = win.setTimeout(() => finishNow(true), 5000);
+  rafId = win.requestAnimationFrame(flightTick);
+  return finishHandle;
+}
+
+/** Synchronous DOM reveal for a freshly committed category in target B. */
+export type CrossWindowCategoryRevealFn = () => HTMLElement | null;
+
+export interface CrossWindowCategoryHandoffOptions {
+  startX: number;
+  startY: number;
+  /** Stationary one-header slot rect (and B's header width) in B. */
+  fallbackRect: { left: number; top: number; width?: number };
+  /** Whether the moved category was expanded before the drag (unfold items). */
+  expandOnLand: boolean;
+  /**
+   * Transfers tabs + persists B's layout WITHOUT rebuilding B's DOM, then
+   * resolves with a synchronous `reveal` callback that inserts the real
+   * category wrapper at its final slot and returns it. `prepareTarget` runs
+   * CONCURRENTLY with the 280ms card flight.
+   */
+  prepareTarget: () => Promise<CrossWindowCategoryRevealFn | null>;
+  /** Invoked only if commit never settles within the safety window. */
+  onFallback?: () => void;
+}
+
+/**
+ * Cross-window whole-category landing, mirroring local `finishFloatDrag`
+ * category handoff:
+ * 1. Clone card flies from release point to the stationary gap slot on the exact
+ *    local curve (background stays solid like the real header; only shadow and
+ *    outline fade near arrival).
+ * 2. If async tab transfer / persistence is still in flight when the card
+ *    arrives, the card PARKS cleanly at the slot (never vanishes early).
+ * 3. Once BOTH flight and commit are done, in ONE synchronous pre-paint turn:
+ *    `reveal()` renders the real wrapper at that exact slot, the clone card is
+ *    removed (zero blank frame, zero double text), any tiny pixel remainder is
+ *    FLIP-corrected, and (for previously expanded categories) items smoothly
+ *    unfold from 0 height via `toggleCategoryCollapseAnimated` just like a
+ *    normal same-window drop.
+ */
+export function startCrossWindowCategoryHandoff(
+  doc: Document,
+  card: HTMLElement,
+  options: CrossWindowCategoryHandoffOptions,
+): { cancel: () => void } {
+  const win = doc.defaultView;
+  const surface: CardSurfacePaint | null = win
+    ? captureCardSurface(win, card)
+    : null;
+
+  let done = false;
+  let rafId: number | null = null;
+  let safetyTimer: number | undefined;
+  let flightDone = false;
+  let commitDone = false;
+  let revealFn: CrossWindowCategoryRevealFn | null = null;
+  let lastX = options.startX;
+  let lastY = options.startY;
+
+  const clearTimers = () => {
+    if (win) {
+      if (rafId !== null) win.cancelAnimationFrame(rafId);
+      rafId = null;
+      if (safetyTimer !== undefined) win.clearTimeout(safetyTimer);
+      safetyTimer = undefined;
+    }
+  };
+
+  const applyUnfold = (
+    wrapper: HTMLElement,
+    cardVisual: { left: number; top: number },
+  ) => {
+    cleanFreshCategoryWrapperForLanding(wrapper);
+    let items = wrapper.querySelector(
+      ":scope > .vertical-tabs-items",
+    ) as HTMLElement | null;
+    if (options.expandOnLand && items) {
+      // Exact local `placeOriginalRowBack` start state: commit collapsed items
+      // at height 0 BEFORE first paint so siblings below stay at their gap
+      // positions and the header never jumps.
+      cancelCategoryCollapseAnimation(wrapper, { reset: true });
+      wrapper.classList.add("collapsed");
+      items.style.height = "0px";
+    }
+    card.remove();
+
+    const header = wrapper.querySelector(
+      ":scope > .vertical-tabs-category-header",
+    ) as HTMLElement | null;
+    if (header && win) {
+      const naturalRect = header.getBoundingClientRect();
+      const { dx, dy } = computeFlipDelta(cardVisual, naturalRect);
+      if (Math.max(Math.abs(dx), Math.abs(dy)) > HANDOFF_FLIP_TOLERANCE_PX) {
+        header.style.transition = "none";
+        header.style.transformOrigin = "0 0";
+        header.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        void header.offsetHeight;
+        header.style.transition =
+          "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)";
+        header.style.transform = "none";
+        win.setTimeout(() => {
+          if (!header.isConnected) return;
+          header.style.removeProperty("transition");
+          header.style.removeProperty("transform");
+          header.style.removeProperty("transform-origin");
+        }, 240);
+      }
+    }
+
+    // Start smooth items unfold on the now-live wrapper (synchronously, before
+    // next paint, so 0px -> natural height animates on a single clean timeline).
+    items = wrapper.querySelector(
+      ":scope > .vertical-tabs-items",
+    ) as HTMLElement | null;
+    if (options.expandOnLand && items) {
+      toggleCategoryCollapseAnimated(doc, wrapper);
+    }
+  };
+
+  const finishHandoff = (force: boolean) => {
+    if (done) return;
+    if (!force && (!flightDone || !commitDone)) return;
+    done = true;
+    clearTimers();
+    const cardVisual = card.isConnected
+      ? (() => {
+          const r = card.getBoundingClientRect();
+          return { left: r.left, top: r.top };
+        })()
+      : { left: lastX, top: lastY };
+
+    if (!revealFn) {
+      // Commit failed or timed out: never leave a ghost card behind.
+      card.remove();
+      options.onFallback?.();
+      return;
+    }
+    let wrapper: HTMLElement | null = null;
+    try {
+      wrapper = revealFn();
+    } catch {
+      wrapper = null;
+    }
+    if (wrapper && wrapper.isConnected) {
+      applyUnfold(wrapper, cardVisual);
+    } else {
+      card.remove();
+      options.onFallback?.();
+    }
+  };
+
+  const cancel = () => {
+    if (done) return;
+    done = true;
+    clearTimers();
+    card.remove();
+  };
+
+  // Kick off async transfer + commit immediately (concurrently with flight).
+  Promise.resolve()
+    .then(() => options.prepareTarget())
+    .then(
+      (fn) => {
+        if (done) return;
+        revealFn = fn;
+        commitDone = true;
+        finishHandoff(false);
+      },
+      () => {
+        if (done) return;
+        revealFn = null;
+        commitDone = true;
+        finishHandoff(false);
+      },
+    );
+
+  if (!win || !card.isConnected) {
+    flightDone = true;
+    finishHandoff(false);
+    return { cancel };
+  }
+
+  card.style.pointerEvents = "none";
+  card.style.transition = "none";
+  card.style.opacity = "1";
+  card.style.visibility = "visible";
+  card.style.overflow = "hidden";
+
+  const inlineCardW = Number.parseFloat(card.style.width);
+  const startCardW =
+    inlineCardW > 0
+      ? inlineCardW
+      : card.offsetWidth || card.getBoundingClientRect().width || 1;
+  const targetCardW =
+    options.fallbackRect.width && options.fallbackRect.width > 0
+      ? options.fallbackRect.width
+      : startCardW;
+
+  safetyTimer = win.setTimeout(() => {
+    finishHandoff(true);
+  }, 4500);
+
+  const flightStartMs = win.performance?.now() ?? Date.now();
+  const track = {
+    startX: options.startX,
+    startY: options.startY,
+    targetX: options.fallbackRect.left,
+    targetY: options.fallbackRect.top,
+  };
+
+  const flightTick = (ts?: number) => {
+    if (done || flightDone) return;
+    const now = ts ?? win.performance?.now() ?? Date.now();
+    const elapsed = Math.max(0, now - flightStartMs);
+    const eased = computeFlightProgress(elapsed);
+    const surfaceFadeFactor = computeFlightOpacity(elapsed);
+
+    const pos = computeFlightPosition(
+      track.startX,
+      track.startY,
+      track.targetX,
+      track.targetY,
+      eased,
+    );
+    lastX = pos.x;
+    lastY = pos.y;
+
+    if (card.isConnected) {
+      card.style.transform = `translate3d(${round2(pos.x)}px, ${round2(pos.y)}px, 0) scale(1)`;
+      card.style.width = `${round2(startCardW + (targetCardW - startCardW) * eased)}px`;
+      if (surface) {
+        const p = computeSurfacePaintAtAlpha(surface, surfaceFadeFactor, true);
+        card.style.backgroundColor = p.backgroundColor;
+        card.style.boxShadow = p.boxShadow;
+        card.style.outlineColor = p.outlineColor;
+      }
+    }
+
+    if (elapsed >= FLOAT_FLIGHT_EASE_OUT_MS) {
+      // Park cleanly at the exact slot (solid header card, text at opacity 1)
+      // until `prepareTarget` has finished; NEVER remove card early.
+      lastX = track.targetX;
+      lastY = track.targetY;
+      if (card.isConnected) {
+        card.style.transform = `translate3d(${round2(lastX)}px, ${round2(lastY)}px, 0) scale(1)`;
+        card.style.width = `${round2(targetCardW)}px`;
+        if (surface) {
+          card.style.backgroundColor = surface.backgroundColor;
+          card.style.boxShadow = "none";
+          card.style.outlineColor = "transparent";
+        }
+      }
+      flightDone = true;
+      finishHandoff(false);
+      return;
+    }
+    rafId = win.requestAnimationFrame(flightTick);
+  };
+
+  rafId = win.requestAnimationFrame(flightTick);
+  return { cancel };
 }

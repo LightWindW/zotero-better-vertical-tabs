@@ -455,7 +455,7 @@ function destroyDocMutationObserver(doc: Document): void {
 function syncMacOSTopSpacer(
   doc: Document,
   nativeTabBarHidden: boolean,
-  pinned = isPinned(),
+  pinned = isPinned(doc),
 ): void {
   const enabled = Zotero.isMac && nativeTabBarHidden;
   const toolbarPaddingEnabled = enabled;
@@ -498,7 +498,7 @@ function syncMacOSTopSpacer(
 function syncMacOSTopSpacerSafely(
   doc: Document,
   nativeTabBarHidden: boolean,
-  pinned = isPinned(),
+  pinned = isPinned(doc),
 ): void {
   try {
     syncMacOSTopSpacer(doc, nativeTabBarHidden, pinned);
@@ -512,7 +512,7 @@ function syncMacOSTopSpacerSafely(
 /** Reapply toolbar padding after the pinned preference changes. */
 export function syncNativeTabBarLayout(
   doc: Document,
-  pinned = isPinned(),
+  pinned = isPinned(doc),
 ): void {
   syncMacOSTopSpacerSafely(
     doc,
@@ -605,19 +605,36 @@ export function toggleNativeTabBar(_doc: Document): void {
 }
 
 /** Per-window teardown: tab bar restored, library section removed. */
-export function destroyNativeTabBarToggle(doc: Document): void {
-  restoreNativeTabBar(doc);
+export function destroyNativeTabBarToggle(
+  doc: Document,
+  restoreDom = true,
+): void {
+  // restoreDom = false for window close: restoring the native tab bar runs
+  // Zotero layout sync on a document that ZoteroPane.destroy() is currently
+  // tearing down — that layout sync can schedule React itemTree re-renders
+  // that land after nsDocument teardown begins and crash in xul.dll innerHTML.
+  if (restoreDom) {
+    restoreNativeTabBar(doc);
+  }
   // Disconnect AFTER restore: restoreNativeTabBar runs the layout sync, whose
   // ensureDocMutationObserver() would otherwise re-create the observer.
   destroyDocMutationObserver(doc);
-  for (const readerDoc of readerUIDocuments) {
-    cancelReaderUIFrame(readerDoc);
-    const observer = (readerDoc as any)[READER_UI_OBSERVER_KEY] as
-      | MutationObserver
-      | undefined;
-    observer?.disconnect();
-    delete (readerDoc as any)[READER_UI_OBSERVER_KEY];
+  // readerUIDocuments is shared by every main window's readers: closing or
+  // disabling VT in ONE window must not disconnect the surviving windows'
+  // reader observers. Only wipe the global set when no other main window uses VT.
+  const remainingMainWindows = Zotero.getMainWindows().filter(
+    (w) => w.document !== doc,
+  );
+  if (remainingMainWindows.length === 0 || !isVtGloballyEnabled()) {
+    for (const readerDoc of readerUIDocuments) {
+      cancelReaderUIFrame(readerDoc);
+      const observer = (readerDoc as any)[READER_UI_OBSERVER_KEY] as
+        | MutationObserver
+        | undefined;
+      observer?.disconnect();
+      delete (readerDoc as any)[READER_UI_OBSERVER_KEY];
+    }
+    readerUIDocuments.clear();
   }
-  readerUIDocuments.clear();
-  destroyLibraryTabsSection(doc);
+  destroyLibraryTabsSection(doc, restoreDom);
 }

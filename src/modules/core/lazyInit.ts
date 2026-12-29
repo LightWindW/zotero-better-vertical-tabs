@@ -9,6 +9,7 @@ import {
   cleanupStaleTabIds,
   restoreCategoriesAtStartup,
   forceReload,
+  teardownCategoryManagerForClose,
 } from "../track/categoryManager";
 import { destroyHoverCard, initHoverCard } from "../ui/hoverCard";
 import {
@@ -23,7 +24,6 @@ import {
   destroySidebar,
   setSidebarVisibility,
   renderSidebarMode,
-  isPinToggleHandled,
   isModeSwitchHandled,
   applyCollapsedStripPresentation,
   applyExpandCollapseAnimationPreference,
@@ -61,7 +61,20 @@ import {
 import {
   attachWindowSessionTracking,
   scheduleZoteroSessionSave,
+  markDocWindowClosing,
 } from "../track/windowSessionOrder";
+import {
+  installWindowInnerHTMLGuard,
+  disarmWindowItemTreeUpdates,
+} from "./dyingDocumentGuard";
+import {
+  clearHoverTimer,
+  clearLeaveTimer,
+  clearEdgeGraceTimer,
+  clearInputPositionListener,
+  clearWidthObserver,
+  getDocState as getSidebarDocState,
+} from "../sidebar/state";
 import { initMainPaneDrop, destroyMainPaneDrop } from "../drag/mainPaneDrop";
 import {
   initNewCategoryDrop,
@@ -83,6 +96,10 @@ import {
   destroyLibraryTabDrop,
   initLibraryTabDrop,
 } from "../drag/libraryTabDrop";
+import {
+  destroyCrossWindowDrag,
+  initCrossWindowDrag,
+} from "../drag/crossWindowDrag";
 import { scheduleStartupUpdateCheck } from "../update/versionInfo";
 import { destroyUpdateBadge, initUpdateBadge } from "../update/updateBadge";
 import {
@@ -137,6 +154,11 @@ function getWindowState(win: Window): WindowState {
 export async function initVerticalTabs(
   win: _ZoteroTypes.MainWindow,
 ): Promise<void> {
+  try {
+    installWindowInnerHTMLGuard(win);
+  } catch {
+    // Best-effort safety net; install before the initialized early return.
+  }
   const state = getWindowState(win);
   if (state.initialized) return;
 
@@ -172,6 +194,7 @@ export async function initVerticalTabs(
     win.document,
     () => Promise.resolve(getData(win.document)),
     () => getOpenedPDFs(win.document),
+    () => getData(win.document),
   );
 
   if (visible) {
@@ -208,6 +231,7 @@ export async function initVerticalTabs(
             applyNativeTabBarVisibility(w.document);
             initLibraryTabsSection(w.document);
             initLibraryTabDrop(w.document);
+            initCrossWindowDrag(w.document);
             // Re-scan existing tabs to re-inject reader VT
             await scanOpenedTabs(w.document);
             dispatchVtEvent(w.document, "vertical-tabs:visibility-changed", {
@@ -217,6 +241,7 @@ export async function initVerticalTabs(
             destroyMainPaneDrop(w.document);
             destroyNewCategoryDrop(w.document);
             destroyLibraryTabDrop(w.document);
+            destroyCrossWindowDrag(w.document);
             destroyCategoryDragSource(w.document);
             destroyCategoryGapPreview(w.document);
             destroySelectionEvents(w.document);
@@ -249,32 +274,13 @@ export async function initVerticalTabs(
     );
   }
 
-  // Register preference observer for pinned toggle
-  if (!_pinnedObserverID) {
-    _pinnedObserverID = Zotero.Prefs.registerObserver(
-      `${PREF_NAMESPACE}.verticalTabs.pinned`,
-      (pinned: boolean) => {
-        for (const w of Zotero.getMainWindows()) {
-          const ws = getWindowState(w);
-          if (!ws.initialized) continue;
-          syncNativeTabBarLayout(w.document, pinned);
-          // The window where the user clicked pin/unpin handles itself with
-          // a width animation — snapping it here would kill the animation.
-          if (isPinToggleHandled(w.document)) continue;
-          const globallyEnabled = Zotero.Prefs.get(
-            `${PREF_NAMESPACE}.verticalTabs.enabled`,
-            true,
-          ) as boolean;
-          if (globallyEnabled) {
-            setSidebarVisibility(w.document, true);
-            dispatchVtEvent(w.document, "vertical-tabs:visibility-changed", {
-              visible: true,
-            });
-          }
-        }
-      },
-      true,
-    );
+  // Pin state is per window (see renderMode.ts setPinned / togglePinned).
+  // Do NOT register a global pinned pref observer that re-renders every window:
+  // pinning in window A must leave window B's collapsed/expanded state alone.
+  for (const w of Zotero.getMainWindows()) {
+    if (getWindowState(w).initialized) {
+      syncNativeTabBarLayout(w.document);
+    }
   }
 
   // Register preference observers for the floating presentation:
@@ -416,6 +422,7 @@ export async function initVerticalTabs(
   applyNativeTabBarVisibility(win.document);
   initLibraryTabsSection(win.document);
   initLibraryTabDrop(win.document);
+  initCrossWindowDrag(win.document);
 
   // 新版本红点（读本地缓存）+ 启动后延迟检查（24h 节流，不阻塞启动）。
   initUpdateBadge(win.document);
@@ -428,68 +435,102 @@ export async function initVerticalTabs(
   });
 }
 
-export function destroyVerticalTabs(win: Window): void {
-  const state = getWindowState(win);
-  if (!state.initialized) return;
+/**
+ * Window-unload teardown (`onMainWindowUnload`): runs synchronously INSIDE
+ * ZoteroPane.destroy() right before Zotero_Tabs.closeAll().
+ *
+ * CRITICAL: never mutate this window's DOM, styles, classes, or native tab bar
+ * here. The window is about to be destroyed wholesale by Gecko anyway, and any
+ * DOM/layout mutation here (restoreNativeTabBar's layout sync, removeWrapper,
+ * sidebar.remove(), style removal) schedules React itemTree re-renders that
+ * execute after nsDocument teardown begins — crashing Zotero in xul.dll's
+ * innerHTML XML fragment parser (NULL NodeInfoManager).
+ * Only detach listeners, disconnect observers, cancel timers/rAF, and drop
+ * per-doc JS state so nothing belonging to BVT fires on this document later.
+ */
+function teardownWindowOnClose(win: Window, state: any): void {
+  const doc = win.document;
+  markDocWindowClosing(doc);
+  try {
+    installWindowInnerHTMLGuard(win);
+    disarmWindowItemTreeUpdates(win);
+  } catch {
+    // Ignore guard failures during close.
+  }
+  state.initialized = false;
+  state.visible = false;
 
-  destroyAutoClose();
-  destroyReaderReleaseTimer();
-  destroyNativeTabBarToggle(win.document);
-  destroyUpdateBadge(win.document);
-  destroyFeaturesBadge(win.document);
-
-  // Close plugin-owned overlays and toasts for this window before the sidebar
-  // teardown: they hold window DOM plus document-level listeners (Esc /
-  // outside-click / inline rename) and, in the toast case, pending timers.
-  // Their close functions are idempotent and no-op when nothing is open.
-  closeHelpDialog(win.document);
-  closeImportDialog(win.document);
-  closeFeaturesDialog(win.document);
-  destroyToasts(win.document);
-  destroyCrossDeviceSync(win.document);
-
-  unsubscribeFromRenderEvents(win.document);
-  destroyHoverCard(win.document);
-  destroyCategoryHoverCard(win.document);
-  destroyLibraryHoverCard(win.document);
-  teardownCategoryDarkMode(win.document);
-  destroyCategoryManager(win.document);
-  destroySidebar(win.document);
-  destroyLibraryTabDrop(win.document);
-  destroyMainPaneDrop(win.document);
-  destroyNewCategoryDrop(win.document);
-  destroyCategoryDragSource(win.document);
-  destroyCategoryGapPreview(win.document);
-  destroyCategoryRelease(win.document);
-  destroySelectionEvents(win.document);
-  destroyTabSelection(win.document);
-  destroyMultiDrag(win.document);
-  destroyPreviewState(win.document);
-  destroyCategoryPreviewState(win.document);
-  stopTracking(win.document);
-
-  // Cancel this window's startup restore retries: they touch win.document and
-  // must not fire after the window is destroyed.
   if (state.startupTimers) {
     for (const timer of state.startupTimers) clearTimeout(timer);
     state.startupTimers = undefined;
   }
 
-  // Mark this window destroyed BEFORE computing `remaining`. During window
-  // unload / plugin shutdown the closing window is still listed by
-  // Zotero.getMainWindows(), so computing `remaining` first made it count
-  // itself and the unregister block below was unreachable — the 7 pref
-  // observers were never unregistered. With the flag cleared first, the LAST
-  // window to be destroyed sees an empty list and unregisters them; while any
-  // other initialized window remains, the observers are kept on purpose.
-  state.initialized = false;
-  state.visible = false;
+  try {
+    unsubscribeFromRenderEvents(doc);
+  } catch {}
+  try {
+    teardownCategoryManagerForClose(doc);
+  } catch {}
+  try {
+    destroyNativeTabBarToggle(doc, false);
+  } catch {}
+  try {
+    destroyCrossWindowDrag(doc);
+  } catch {}
+  try {
+    destroySelectionEvents(doc);
+  } catch {}
+  try {
+    stopTracking(doc);
+  } catch {}
+  try {
+    destroyCrossDeviceSync(doc);
+  } catch {}
+  try {
+    clearHoverTimer(doc);
+  } catch {}
+  try {
+    clearLeaveTimer(doc);
+  } catch {}
+  try {
+    clearEdgeGraceTimer(doc);
+  } catch {}
+  try {
+    clearInputPositionListener(doc);
+  } catch {}
+  try {
+    clearWidthObserver(doc);
+  } catch {}
+  try {
+    const ss = getSidebarDocState(doc);
+    if (ss.searchDebounceTimer) {
+      clearTimeout(ss.searchDebounceTimer);
+      ss.searchDebounceTimer = null;
+    }
+    if (ss.pinAnimRaf !== null && ss.pinAnimRaf !== undefined) {
+      try {
+        doc.defaultView?.cancelAnimationFrame(ss.pinAnimRaf);
+      } catch {}
+      ss.pinAnimRaf = null;
+    }
+    if (ss.wrapperAnimRaf !== null && ss.wrapperAnimRaf !== undefined) {
+      try {
+        doc.defaultView?.cancelAnimationFrame(ss.wrapperAnimRaf);
+      } catch {}
+      ss.wrapperAnimRaf = null;
+    }
+  } catch {}
 
-  // Unregister prefs observers if no windows remain
+  cleanupGlobalResourcesIfLastWindow(win);
+}
+
+function cleanupGlobalResourcesIfLastWindow(win: Window): void {
   const remaining = Zotero.getMainWindows().filter(
-    (w) => getWindowState(w).initialized,
+    (w) => w !== win && getWindowState(w).initialized,
   );
   if (remaining.length === 0) {
+    destroyAutoClose();
+    destroyReaderReleaseTimer();
     if (_prefsObserverID) {
       Zotero.Prefs.unregisterObserver(_prefsObserverID);
       _prefsObserverID = null;
@@ -523,4 +564,73 @@ export function destroyVerticalTabs(win: Window): void {
       _nativeTabBarHiddenObserverID = null;
     }
   }
+}
+
+export function destroyVerticalTabs(
+  win: Window,
+  options?: { windowClosing?: boolean },
+): void {
+  const state = getWindowState(win);
+  if (!state.initialized) return;
+
+  if (options?.windowClosing) {
+    teardownWindowOnClose(win, state);
+    return;
+  }
+
+  destroyNativeTabBarToggle(win.document);
+  destroyUpdateBadge(win.document);
+  destroyFeaturesBadge(win.document);
+
+  // Close plugin-owned overlays and toasts for this window before the sidebar
+  // teardown: they hold window DOM plus document-level listeners (Esc /
+  // outside-click / inline rename) and, in the toast case, pending timers.
+  // Their close functions are idempotent and no-op when nothing is open.
+  closeHelpDialog(win.document);
+  closeImportDialog(win.document);
+  closeFeaturesDialog(win.document);
+  destroyToasts(win.document);
+  destroyCrossDeviceSync(win.document);
+
+  unsubscribeFromRenderEvents(win.document);
+  destroyHoverCard(win.document);
+  destroyCategoryHoverCard(win.document);
+  destroyLibraryHoverCard(win.document);
+  teardownCategoryDarkMode(win.document);
+  destroyCategoryManager(win.document);
+  destroyCrossWindowDrag(win.document);
+  destroySidebar(win.document);
+  destroyLibraryTabDrop(win.document);
+  destroyMainPaneDrop(win.document);
+  destroyNewCategoryDrop(win.document);
+  destroyCategoryDragSource(win.document);
+  destroyCategoryGapPreview(win.document);
+  destroyCategoryRelease(win.document);
+  destroySelectionEvents(win.document);
+  destroyTabSelection(win.document);
+  destroyMultiDrag(win.document);
+  destroyPreviewState(win.document);
+  destroyCategoryPreviewState(win.document);
+  stopTracking(win.document);
+
+  // Cancel this window's startup restore retries: they touch win.document and
+  // must not fire after the window is destroyed.
+  if (state.startupTimers) {
+    for (const timer of state.startupTimers) clearTimeout(timer);
+    state.startupTimers = undefined;
+  }
+
+  // Mark this window destroyed BEFORE computing `remaining`. During window
+  // unload / plugin shutdown the closing window is still listed by
+  // Zotero.getMainWindows(), so computing `remaining` first made it count
+  // itself and the unregister block below was unreachable — the 7 pref
+  // observers were never unregistered. With the flag cleared first, the LAST
+  // window to be destroyed sees an empty list and unregisters them; while any
+  // other initialized window remains, the observers are kept on purpose.
+  state.initialized = false;
+  state.visible = false;
+
+  // Unregister global timers and prefs observers only if no windows remain
+  // (also exclude `win` explicitly in case getMainWindows() still lists it).
+  cleanupGlobalResourcesIfLastWindow(win);
 }
