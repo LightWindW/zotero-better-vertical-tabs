@@ -4,6 +4,7 @@ import { createZToolkit } from "./utils/ztoolkit";
 
 import { destroyVerticalTabs, initVerticalTabs } from "./modules/core";
 import { migrateLegacyPluginPrefs } from "./modules/core/prefMigration";
+import { applyNativeTabBarVisibility } from "./modules/sidebar/nativeTabBarToggle";
 import { restorePaneAfterReload } from "./modules/update/keepPane";
 import { captureStartupSessionSnapshot } from "./modules/track/windowSessionOrder";
 import { getWindowLayoutSnapshot } from "./modules/track/categoryManager";
@@ -21,16 +22,39 @@ import {
   stopFastDragThreshold,
 } from "./modules/drag/dragThreshold";
 
+/** Hide/restore native tab bar without letting layout sync errors abort startup. */
+function applyNativeTabBarVisibilitySafely(win: Window): void {
+  try {
+    applyNativeTabBarVisibility(win.document);
+  } catch (error) {
+    Zotero.logError(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
 async function onStartup() {
   // Must run synchronously before the first `await`: Gecko caches the native
   // drag threshold statically on first drag gesture in the process.
   startFastDragThreshold();
+
+  // Hot reload (especially while Zotero is starting) restores the native tab
+  // strip in onShutdown. Re-apply the persisted visibility SYNCHRONOUSLY before
+  // waiting on Zotero's initialization/uiReady promises, so the strip does not
+  // flash back and stay visible during async startup work.
+  for (const win of Zotero.getMainWindows()) {
+    applyNativeTabBarVisibilitySafely(win);
+  }
 
   await Promise.all([
     Zotero.initializationPromise,
     Zotero.unlockPromise,
     Zotero.uiReadyPromise,
   ]);
+
+  // Re-assert once Zotero's UI is ready (React may have mounted/replaced the
+  // title bar while we were awaiting initialization).
+  for (const win of Zotero.getMainWindows()) {
+    applyNativeTabBarVisibilitySafely(win);
+  }
 
   initLocale();
   registerSyncShutdown();
@@ -65,6 +89,9 @@ async function onStartup() {
 }
 
 async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
+  // Apply native tab bar visibility immediately — never wait for the 500ms
+  // VT init timer (or the async PDF/category init inside it).
+  applyNativeTabBarVisibilitySafely(win);
   addon.data.ztoolkit = createZToolkit();
   // Snapshot session restore list synchronously before async restore/save runs.
   captureStartupSessionSnapshot();
@@ -102,9 +129,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
     // its DOM or restore native tab bar layout mid ZoteroPane.destroy().
     destroyVerticalTabs(win, { windowClosing: true });
   } catch (error) {
-    Zotero.logError(
-      error instanceof Error ? error : new Error(String(error)),
-    );
+    Zotero.logError(error instanceof Error ? error : new Error(String(error)));
   }
 
   // Other main windows are still alive (Zotero removes `win` from

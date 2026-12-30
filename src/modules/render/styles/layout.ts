@@ -240,7 +240,9 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
          transparent while idle). */
       scrollbar-width: thin;
       scrollbar-color: transparent transparent;
-      padding: 2px 0;
+      /* No container top/bottom padding band between adjacent headers, rows
+         and the uncategorized drop-zone — Hit Areas meet gap:0. */
+      padding: 0;
       /* Anchors the category-reorder gap indicator (absolute, scrolls with
          the content) and offsetTop-based layout measurements. */
       position: relative;
@@ -251,7 +253,9 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
       display: grid;
       grid-template-rows: auto 1fr;
       transition: grid-template-rows 0s ease, background 0.3s ease, transform 0.25s var(--vt-drag-spring);
-      margin-bottom: 2px;
+      /* Gapless Hit Area: category wrappers touch; visual breathing space is
+         drawn inside by header/item .vt-row-surface insets. */
+      margin-bottom: 0;
       position: relative;
       /* Dashed drop frame is drawn on the floating ::after overlay, never as
          a border/outline on the grid container itself. */
@@ -262,8 +266,10 @@ export const layoutStyles = `    #${SIDEBAR_ID} {
     #${SIDEBAR_ID} .vertical-tabs-category-header {
       display: flex;
       align-items: center;
-      min-height: 28px;
-      height: 36px;
+      /* 40px Hit Area box (touches adjacent rows/headers with 0 gap); visual
+         highlight is the inset 36px .vt-row-surface (2px inset top/bottom). */
+      min-height: 40px;
+      height: 40px;
       box-sizing: border-box;
       overflow: hidden;
       padding: 4px 12px 4px 10px;

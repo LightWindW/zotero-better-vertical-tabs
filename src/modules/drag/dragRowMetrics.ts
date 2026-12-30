@@ -4,14 +4,11 @@
  *
  * Measured facts about the real CSS (`.vertical-tabs-items` / vertical-tabs-item):
  * - Rows are border-box, so `getBoundingClientRect().height` is the full row.
- * - Rows carry `margin: 4px`, but ADJACENT vertical margins COLLAPSE: two
- *   neighbouring rows are separated by 4px, not 8px. A row therefore adds
- *   `rect + 4px` to the container (plus 4px above the first and below the last
- *   row of the content block). Summing `rect + 8px` per row over-allocates by
- *   4px per row — that is what left a growing blank strip under the last row.
- * - The one-row insertion placeholder must reserve exactly what the dropped row
- *   will add: `draggedRect + 4px` at a non-empty container, or
- *   `draggedRect + 8px` in an empty container (both margins of the new row).
+ * - Rows carry `margin: 0` and their items container `padding: 0` so outer
+ *   Hit Areas touch neighbours gaplessly (visual breathing room is drawn by
+ *   the inset `.vt-row-surface` child, inside the row box). Live-computed
+ *   margins still drive all sums below, so measured `gap` and `edgeMargins`
+ *   are 0 with the current CSS (non-zero mocked margins still compute too).
  *
  * Measurement is cached per container for one drag session —
  * `invalidateRowHeightCache()` runs on dragstart AND dragend (a canceled drag
@@ -30,8 +27,8 @@ const COLLAPSED_SOURCE_CLASSES = [
   "vt-drag-source-collapsed",
   MULTI_SOURCE_CLASS,
 ];
-/** `.vertical-tabs-item` margin: 4px on each side (fallback when unmeasurable). */
-const ITEM_MARGIN = 4;
+/** `.vertical-tabs-item` margin: 0 (fallback when container has no rows). */
+const ITEM_MARGIN = 0;
 /** A row's rect height never drops below the tab-height baseline. */
 const FALLBACK_ITEM_HEIGHT = 55;
 
@@ -203,12 +200,10 @@ function isDragSourceCollapsed(container: Element): boolean {
  * 2. the target container's first layout row (external drags),
  * 3. the configured baseline (empty container: both margins are added).
  *
- * Why same-container ALSO adds the gap: the collapsed source proxy is a 0px
- * height, 0px margin block box. Neighbouring 4px margins collapse THROUGH/ACROSS
- * it into ONE 4px gap, so removing the row from layout moves the rows below up
- * by `rowHeight + 4px` (not just `rowHeight`). Shifting the gap rows back by
- * `rowHeight + gap` therefore lands them on their exact original screen
- * positions with zero upward drift, and restores the container's height.
+ * Why same-container uses the live `metrics.gap`: with `margin: 0` rows
+ * `metrics.gap` is 0, so removing the source row from layout moves rows below
+ * up by exactly `rowHeight` and the placeholder restores exactly `rowHeight`.
+ * If margins ever differ from 0, live-computed `gap` keeps the formula right.
  */
 export function getPlaceholderHeight(
   doc: Document,

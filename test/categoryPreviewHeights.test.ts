@@ -15,19 +15,18 @@ import {
  * + ONE placeholder slot (the dragged row's real height, plus one collapsed
  *   inter-row gap only when the row is inserted into ANOTHER container)
  *
- * Measured real layout (headless browser + the real CSS):
- * - 3 rows 47/55/47 in `.vertical-tabs-items` → 169px:
- *   padding 4 + rows 149 + margins 16 (4 above, 4 below, 4 between neighbours;
- *   adjacent 4px margins COLLAPSE). The old "count × (rect + 8)" formula gave
- *   256px — ~28px of blank strip under the last row.
- * - Collapsing the dragged row (overflow:hidden) keeps the two 4px margins
- *   around it apart, so removing a middle row takes exactly the row height
- *   away: the after-collapse container is 114px and re-inserting adds 55px.
- * - Inserting into another 3-row container adds row + one gap: 169 + 59 = 228.
+ * Current box model (Hit Area gap:0):
+ * - Rows carry `margin: 0` and `.vertical-tabs-items` carries `padding: 0`.
+ *   Visual breathing room is drawn by the inset `.vt-row-surface` inside each
+ *   row's own box, so removing a row removes exactly its rect height and
+ *   inserting one adds exactly one row rect height (no margin/gap term).
+ * - Measured with 3 rows 47/55/47 in `.vertical-tabs-items`: container height
+ *   is 149px; collapsing the 55px source leaves 94px and re-inserting restores
+ *   149px; inserting from another container adds 55px → 204px.
  */
 
-const ROW_MARGIN = 4;
-const ITEMS_PADDING = 2;
+const ROW_MARGIN = 0;
+const ITEMS_PADDING = 0;
 
 class FakeClassList {
   private classes: Set<string>;
@@ -171,16 +170,15 @@ describe("category drag preview height with mixed row heights", function () {
       fakeRow({ height: WITH_EXTRA }),
       fakeRow({ height: PLAIN }),
     ];
-    const items = fakeItems(rows, { naturalHeight: 169 });
+    const items = fakeItems(rows, { naturalHeight: 149 });
     const wrapper = fakeCategoryWrapper(items);
     // Dragging the extra-tall row in from ANOTHER container.
     setDraggedRowHeight(doc, WITH_EXTRA);
 
     applyCategoryPreview(doc, wrapper);
 
-    // 169 + (row 55 + one collapsed gap 4) = 228
-    // (the old outer-sum formula produced 256 — 28px of blank strip).
-    assert.equal(items.style.height, "228px");
+    // 149 + (row 55 + gap 0) = 204 (one extra row's exact rect height).
+    assert.equal(items.style.height, "204px");
   });
 
   it("keeps the ORIGINAL height when reordering inside the SAME category", function () {
@@ -190,40 +188,39 @@ describe("category drag preview height with mixed row heights", function () {
       fakeRow({ height: WITH_EXTRA, collapsed: true }),
       fakeRow({ height: PLAIN }),
     ];
-    // Real measurement after the middle row (height:0; margin:0) collapsed:
-    // its two 4px margins collapse into ONE 4px gap across the 0px box, so
-    // the container shrinks by row + gap = 55 + 4 → 169 - 59 = 110px.
-    const items = fakeItems(rows, { naturalHeight: 110 });
+    // After the middle row (height:0; margin:0) collapsed, the container
+    // shrank by exactly its 55px height: 149 - 55 = 94px.
+    const items = fakeItems(rows, { naturalHeight: 94 });
     const wrapper = fakeCategoryWrapper(items);
     setDraggedRowHeight(doc, WITH_EXTRA);
     setDragSourceCategoryId(doc, "cat-1");
 
     applyCategoryPreview(doc, wrapper);
 
-    // Same container → placeholder is row + collapsed gap (55 + 4 = 59):
-    // 110 + 59 = 169, exactly the original height (no upward drift, no blank).
-    assert.equal(items.style.height, "169px");
+    // Same container → placeholder is row 55 + gap 0 = 55:
+    // 94 + 55 = 149, exactly the original height (no upward drift, no blank).
+    assert.equal(items.style.height, "149px");
   });
 
   it("does not grow when the first dragover beats the collapse rAF", function () {
     const doc = fakeDoc();
     // Browser timeline: dragstart → first dragover (same task) → rAF collapse.
     // Here the source row is NOT collapsed yet, so the measured height is the
-    // ORIGINAL one (169) and the target must stay 169 — the old class-based
+    // ORIGINAL one (149) and the target must stay 149 — the old class-based
     // "is this my source?" check misfired here and reserved one extra row.
     const rows = [
       fakeRow({ height: PLAIN }),
       fakeRow({ height: WITH_EXTRA }),
       fakeRow({ height: PLAIN }),
     ];
-    const items = fakeItems(rows, { naturalHeight: 169 });
+    const items = fakeItems(rows, { naturalHeight: 149 });
     const wrapper = fakeCategoryWrapper(items);
     setDraggedRowHeight(doc, WITH_EXTRA);
     setDragSourceCategoryId(doc, "cat-1");
 
     applyCategoryPreview(doc, wrapper);
 
-    assert.equal(items.style.height, "169px");
+    assert.equal(items.style.height, "149px");
   });
 
   it("preview-expands a COLLAPSED category to the full content height", function () {
@@ -233,18 +230,16 @@ describe("category drag preview height with mixed row heights", function () {
       fakeRow({ height: WITH_EXTRA }),
       fakeRow({ height: PLAIN }),
     ];
-    // scrollHeight of the 3-row content (no padding): rows 149 + margins 16.
-    const items = fakeItems(rows, { scrollHeight: 165 });
+    // scrollHeight of the 3-row content (no padding, no margins): rows 149.
+    const items = fakeItems(rows, { scrollHeight: 149 });
     const wrapper = fakeCategoryWrapper(items);
     wrapper.classList.add("collapsed");
     setDraggedRowHeight(doc, WITH_EXTRA);
 
     applyCategoryPreview(doc, wrapper);
 
-    // 165 + (55 + 4) = 224. The 4px of expanded padding is not readable from a
-    // collapsed container (same conservative shortfall as the old code — it
-    // only trims the last row's bottom margin, never its content).
-    assert.equal(items.style.height, "224px");
+    // 149 + (55 + 0) = 204.
+    assert.equal(items.style.height, "204px");
   });
 
   it("falls back to the first visible row for external library drags", function () {
@@ -254,39 +249,39 @@ describe("category drag preview height with mixed row heights", function () {
       fakeRow({ height: WITH_EXTRA }),
       fakeRow({ height: PLAIN }),
     ];
-    const items = fakeItems(rows, { naturalHeight: 169 });
+    const items = fakeItems(rows, { naturalHeight: 149 });
     const wrapper = fakeCategoryWrapper(items);
 
     applyCategoryPreview(doc, wrapper);
 
-    // 169 + (first row 47 + one gap 4) = 220.
-    assert.equal(items.style.height, "220px");
+    // 149 + (first row 47 + gap 0) = 196.
+    assert.equal(items.style.height, "196px");
   });
 
   it("reserves a full row slot when previewing an EMPTY category", function () {
     const doc = fakeDoc();
-    const items = fakeItems([], { naturalHeight: 4 });
+    const items = fakeItems([], { naturalHeight: 0 });
     const wrapper = fakeCategoryWrapper(items);
 
     applyCategoryPreview(doc, wrapper);
 
-    // Empty container rect = padding only. Placeholder for a row with no
-    // neighbours = baseline 36 + both margins 8 → 4 + 44 = 48.
-    assert.equal(items.style.height, "48px");
+    // Empty container rect = 0 (padding 0). Placeholder for a row with no
+    // neighbours = baseline 36 + both margins 0 → 0 + 36 = 36.
+    assert.equal(items.style.height, "36px");
   });
 
   it("restores the original height when a ONE-ROW category drags its only row", function () {
     const doc = fakeDoc();
     const rows = [fakeRow({ height: WITH_EXTRA, collapsed: true })];
-    // The only row collapsed: the items wrapper is just its 4px padding.
-    const items = fakeItems(rows, { naturalHeight: 4 });
+    // The only row collapsed: with padding 0 / margin 0 the wrapper is 0px.
+    const items = fakeItems(rows, { naturalHeight: 0 });
     const wrapper = fakeCategoryWrapper(items);
     setDraggedRowHeight(doc, WITH_EXTRA);
     setDragSourceCategoryId(doc, "cat-1");
 
     applyCategoryPreview(doc, wrapper);
 
-    // 4 + (55 + both margins 8) = 67 = the original one-row category height.
-    assert.equal(items.style.height, "67px");
+    // 0 + (55 + gap/margins 0) = 55 = the original one-row category height.
+    assert.equal(items.style.height, "55px");
   });
 });

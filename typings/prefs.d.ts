@@ -26,6 +26,7 @@ declare namespace _ZoteroTypes {
       "verticalTabs.tabHeight": string;
       "verticalTabs.subtitleFields": string;
       "verticalTabs.enableBlur": boolean;
+      "verticalTabs.applyLayeredShadow": boolean;
       "verticalTabs.nativeTabBarHidden": boolean;
       "verticalTabs.restoreClosedWindows": boolean;
       "verticalTabs.confirmDissolveWindow": boolean;

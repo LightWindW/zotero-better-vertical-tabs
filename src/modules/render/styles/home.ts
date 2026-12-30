@@ -144,9 +144,9 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
         opacity: 0;
       }
       to {
-        height: 36px;
-        margin-top: 4px;
-        margin-bottom: 4px;
+        height: 44px;
+        margin-top: 0px;
+        margin-bottom: 0px;
         padding-top: 4px;
         padding-bottom: 4px;
         opacity: 1;
@@ -224,13 +224,13 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
       display: flex;
       flex-direction: row;
       align-items: center;
-      /* Fixed 36px content height + 4px margin all around — matches the tab
-         row geometry exactly (36 + 8 = 44px total) so the hover/active
-         highlight is the same inset rounded rectangle as tab rows.
+      /* Fixed 44px Hit Area height (margin:0 so neighbouring rows touch with
+         zero gap) + inset 36px .vt-row-surface (4px top/bottom inset keeps the
+         exact original 36px card height, 8px flex visual gap and 44px pitch).
          Intentionally NOT following the tab-height preference. */
-      height: 36px;
-      margin: 4px;
-      padding: 4px 12px 4px 9px;
+      height: 44px;
+      margin: 0;
+      padding: 4px 16px 4px 13px;
       /* Rows are fixed-height items: bottom-padding placeholders / the
          list's max-height scrollport must never compress or push them. */
       flex: 0 0 auto;
@@ -343,7 +343,9 @@ export const homeStyles = `    #${SIDEBAR_ID} .vertical-tabs-item-pub {
     #${SIDEBAR_ID} .vertical-tabs-drop-zone {
       flex: 1;
       min-height: 32px;
-      padding: 4px 0;
+      /* Uncategorised rows are direct children: zero container padding so
+         their Hit Areas touch neighbouring category/rows without a dead band. */
+      padding: 0;
       transition: background 0.3s ease, transform 0.2s ease-out;
       outline: none;
       position: relative;

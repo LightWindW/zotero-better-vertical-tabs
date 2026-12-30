@@ -9,15 +9,18 @@
  * content is swapped in place — instead of two separate cards fading out
  * and in at unrelated spots.
  *
- * Morph discipline (the "no re-wrap jump" rule): the content lives in an
- * inner wrapper whose width is pinned to the FINAL content width BEFORE the
- * card's width transition starts, and the card's target height is measured
- * at that final width. The text is therefore laid out exactly as it will
- * finally appear from the very first frame — the card merely clips it via
- * overflow:hidden while its size glides over. Rendering at the OLD width
- * (e.g. category-narrow) would wrap the title into many lines, measure a
- * bogus tall height, then visibly unwrap — and the pinned height would
- * never shrink back (the "blank row" bug).
+ * Morph discipline (immediate move + progressive two-stage content swap):
+ * a switch starts gliding `left`/`top` toward the new target in the very same
+ * frame with size locked (height excluded from transition), and renders the
+ * new content into an offscreen staging card. Renderers build title/metadata
+ * synchronously BEFORE their first `await` (preview image load/decode), so we
+ * immediately CLONE that synchronous text into the visible card — content
+ * follows the pointer on every row during a fast sweep instead of staying on
+ * the previous tab until one row is hovered long enough for its image. Once
+ * the full offscreen render (including figures) finishes, its final size and
+ * anchor position are applied without restarting an unchanged glide: equal
+ * height stays locked and never animates; a genuinely different height morphs
+ * from current rendered geometry. Results from superseded hovers are dropped.
  *
  * Owner tracking ("item" | "category") lets each module act only when it
  * owns the card: render-invalidation retargets/hides only its own card, and
@@ -32,6 +35,10 @@ import { getPopupColors, getPopupStyleSheet } from "../render/popupStyleUtils";
 import { isDarkMode } from "../render/colorUtils";
 import { createEl } from "../render/dom";
 import { resolveLiveCardTarget } from "./cardTargetResolver";
+import {
+  buildCardSizeTransition,
+  resolveCardMotionPlan,
+} from "./hoverCardMotion";
 
 export const HOVER_CARD_ID = "vertical-tabs-hover-card";
 export type HoverCardOwner = "item" | "category" | "library";
@@ -171,12 +178,10 @@ function prepareRenderWidth(card: HTMLElement, opts: CardShowOptions): void {
 }
 
 /**
- * Measure the card's FINAL size for the new content, with transitions off.
+ * Measure a staging card's FINAL size for the new content, with transitions off.
  * Pins the inner wrapper to the final content width (text laid out as it
  * will finally appear) and reads the natural card height at that width.
- * Leaves the card AT the target width with height unpinned — callers either
- * keep it (first show, card invisible) or restore the from-size before
- * starting the transition (switch).
+ * Leaves the staging card AT the target width with height unpinned.
  */
 function measureTargetSize(
   card: HTMLElement,
@@ -237,42 +242,118 @@ function positionCard(
   return { left, top };
 }
 
-/** Move an already visible card to the newest target before async content
- * rendering finishes. The current card geometry is retained for this quick
- * retarget, then showCard() will morph its size/content when rendering ends. */
-export function moveCardToTarget(
+const DEFAULT_CARD_TRANSITION =
+  "opacity 0.12s ease-out, left 0.15s ease-out, top 0.15s ease-out, width 0.2s ease-out, height 0.2s ease-out";
+
+/** Canonical full transition (never the temporary size-locked subset). */
+function getBaseCardTransition(card: HTMLElement): string {
+  if (!card.dataset.vtCardTransition) {
+    card.dataset.vtCardTransition =
+      card.style.transition && card.style.transition !== "none"
+        ? card.style.transition
+        : DEFAULT_CARD_TRANSITION;
+  }
+  return card.dataset.vtCardTransition;
+}
+
+/**
+ * Offscreen card mirror used to render and measure the NEXT content without
+ * disturbing the visible card before the move. Same parent, border, padding,
+ * box-sizing and font metrics → identical text wrapping, inner width and
+ * title-anchor offset as the real card.
+ */
+function createStagingCard(
   doc: Document,
-  target: HTMLElement,
-  opts: CardShowOptions,
+  card: HTMLElement,
+): { shell: HTMLElement; inner: HTMLElement } {
+  const shell = createEl(doc, "div");
+  shell.style.cssText = `
+    position: fixed;
+    left: -10000px;
+    top: 0;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    display: block;
+    box-sizing: border-box;
+    overflow: hidden;
+    margin: 0;
+    box-shadow: none;
+    transition: none;
+  `;
+  shell.style.fontFamily = card.style.fontFamily;
+  shell.style.fontSize = card.style.fontSize;
+  shell.style.padding = card.style.padding || "12px";
+  shell.style.border = card.style.border;
+  shell.style.borderRadius = card.style.borderRadius;
+  shell.style.background = card.style.background;
+  shell.style.color = card.style.color;
+  shell.style.backdropFilter = card.style.backdropFilter;
+  (shell.style as any).webkitBackdropFilter = (
+    card.style as any
+  ).webkitBackdropFilter;
+
+  const inner = createEl(doc, "div");
+  shell.appendChild(inner);
+  doc.documentElement?.appendChild(shell);
+  return { shell, inner };
+}
+
+function syncCardAppearance(
+  card: HTMLElement,
+  stagingShell: HTMLElement,
 ): void {
-  const card = doc.getElementById(HOVER_CARD_ID) as HTMLElement | null;
-  if (!card || card.style.display !== "block") return;
-  // A re-render can detach the row a delayed caller captured: retarget to the
-  // live row instead of positioning against a zero-rect dead element.
-  const live = resolveLiveCardTarget(target);
-  if (!live) return;
-  _currentTarget = live;
-  const transition =
-    card.style.transition === "none"
-      ? card.dataset.vtCardTransition || ""
-      : card.style.transition;
-  card.style.transition = transition;
-  const rect = card.getBoundingClientRect();
-  positionCard(
-    card,
-    live,
-    { width: rect.width, height: rect.height },
-    opts,
-    false,
-  );
+  card.style.background = stagingShell.style.background;
+  card.style.color = stagingShell.style.color;
+  card.style.border = stagingShell.style.border;
+  card.style.backdropFilter = stagingShell.style.backdropFilter;
+  (card.style as any).webkitBackdropFilter = (
+    stagingShell.style as any
+  ).webkitBackdropFilter;
+}
+
+/** Atomically adopt the already-rendered staging nodes (keeps loaded <img>). */
+function adoptStagingContent(
+  card: HTMLElement,
+  stagingInner: HTMLElement,
+): void {
+  const inner = getCardInner(card);
+  if (!inner) return;
+  inner.style.width = stagingInner.style.width;
+  inner.replaceChildren();
+  while (stagingInner.firstChild) {
+    inner.appendChild(stagingInner.firstChild);
+  }
+}
+
+/**
+ * Early content preview for a visible switch: CLONE (never move) the nodes
+ * the renderer has appended synchronously so far, leaving stagingInner intact
+ * for its async figure/image continuation.
+ */
+function previewClonedContent(
+  card: HTMLElement,
+  stagingInner: HTMLElement,
+): void {
+  const inner = getCardInner(card);
+  if (!inner) return;
+  inner.style.width = stagingInner.style.width;
+  inner.replaceChildren();
+  for (const node of Array.from(stagingInner.childNodes)) {
+    if (node) inner.appendChild(node.cloneNode(true));
+  }
 }
 
 /**
  * Show the shared card for `owner`, rendering content into its inner
- * wrapper. First show: sized/positioned invisibly (transitions disabled)
- * then faded in. Switch while visible: content is laid out at the FINAL
- * width immediately, and the card's size/position transitions glide from
- * the current rendered geometry to the target.
+ * wrapper. First show: pre-rendered/measured offscreen, sized and positioned
+ * invisibly (transitions disabled) then faded in.
+ * Switch while visible: starts gliding toward the new target IMMEDIATELY in
+ * the same frame (size locked, height excluded from transition), clones the
+ * renderer's synchronously built text into the visible card right away (so
+ * rapid sweeps never show stale content), then finishes with the full
+ * offscreen render (figures included): position refined without restarting
+ * an unchanged glide, size morphing only if final size actually differs.
  */
 export async function showCard(
   doc: Document,
@@ -299,58 +380,100 @@ export async function showCard(
   _currentTarget = liveTarget;
   applyCardTheme(doc);
 
-  const originalTransition =
-    card.style.transition === "none"
-      ? card.dataset.vtCardTransition || ""
-      : card.style.transition;
-  // A visible switch may already be moving toward the newest target from
-  // moveCardToTarget(). Keep that positional transition alive while the new
-  // content loads; disabling it here would turn the retarget into a jump.
-  if (!isSwitch) card.style.transition = "none";
+  const baseTransition = getBaseCardTransition(card);
+  let switchStartSize: CardTargetSize | null = null;
+  if (isSwitch) {
+    // Immediate follow: pin inline size and transition ONLY position/opacity
+    // so height cannot drift while async content (e.g. figure PNG read/decode)
+    // renders offscreen. Inline width/height were pinned by the last show.
+    const curRect = card.getBoundingClientRect();
+    if (!card.style.width) card.style.width = `${curRect.width}px`;
+    if (!card.style.height) card.style.height = `${curRect.height}px`;
+    switchStartSize = { width: curRect.width, height: curRect.height };
+    card.style.transition = buildCardSizeTransition(baseTransition, {
+      includeWidth: false,
+      includeHeight: false,
+    });
+    positionCard(card, liveTarget, switchStartSize, opts, false);
+  }
+
+  const staging = createStagingCard(doc, card);
+  let size: CardTargetSize | null = null;
+  let toPosition = { left: 0, top: 0 };
+  try {
+    // Pin the final content width before rendering so text/image layout reads
+    // inside render() match the final appearance from the start.
+    prepareRenderWidth(staging.shell, opts);
+    // Calling an async renderer runs its body synchronously up to the first
+    // `await` — for item cards that already builds title + metadata (figure
+    // read/decode is what awaits afterwards). Catch sync throws cleanly.
+    const renderPromise = (() => {
+      try {
+        return Promise.resolve(render(staging.inner));
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    })();
+
+    if (
+      isSwitch &&
+      switchStartSize &&
+      staging.inner.childElementCount > 0 &&
+      showSequence === _showSequence
+    ) {
+      previewClonedContent(card, staging.inner);
+      // Re-align to the new text title anchor with the SAME locked size; the
+      // active position-only transition glides smoothly to this refinement.
+      positionCard(card, liveTarget, switchStartSize, opts, false);
+    }
+
+    await renderPromise;
+    if (showSequence !== _showSequence) return;
+    size = measureTargetSize(staging.shell, opts);
+    // Calculate the target position while the staging card has its final
+    // size. This matters for figure cards because their title anchor is at
+    // the bottom of the image and its offset changes with the card height.
+    toPosition = positionCard(staging.shell, liveTarget, size, opts, !isSwitch);
+  } finally {
+    staging.shell.remove();
+  }
+  if (!size || showSequence !== _showSequence) return;
 
   if (isSwitch) {
-    // Use the current rendered geometry as the transition start. The inline
-    // left/top can already contain the previous target while a transition is
-    // in flight, so getBoundingClientRect() is the authoritative position.
-    const initialRect = card.getBoundingClientRect();
-    // Lay out the new content at its final width before the async renderer
-    // reads image dimensions. Restore the old outer width only for the
-    // transition's starting frame.
-    prepareRenderWidth(card, opts);
-    card.style.width = `${initialRect.width}px`;
-    try {
-      await render(getCardInner(card));
-    } catch (error) {
-      card.style.transition = originalTransition;
-      throw error;
-    }
-    if (showSequence !== _showSequence) {
-      card.style.transition = originalTransition;
+    const fromRect = card.getBoundingClientRect();
+    const plan = resolveCardMotionPlan(
+      { width: fromRect.width, height: fromRect.height },
+      size,
+      baseTransition,
+    );
+    if (!plan.animateWidth && !plan.animateHeight) {
+      // Pure move: keep the in-flight position transition running (do NOT
+      // flip transition to "none") and only update the final position target.
+      card.style.transition = plan.transition;
+      syncCardAppearance(card, staging.shell);
+      adoptStagingContent(card, staging.inner);
+      card.style.width = `${size.width}px`;
+      card.style.height = `${size.height}px`;
+      card.style.left = `${toPosition.left}px`;
+      card.style.top = `${toPosition.top}px`;
+      card.style.opacity = "1";
       return;
     }
-    // Capture the rendered position after the immediate retarget has had
-    // time to move. Freeze exactly that geometry while measuring the new
-    // content, then transition from it to the final size and position.
-    const fromRect = card.getBoundingClientRect();
-    const fromWidth = fromRect.width || initialRect.width;
-    const fromHeight = fromRect.height || initialRect.height;
-    const fromLeft = fromRect.left;
-    const fromTop = fromRect.top;
+    // Size actually changed: morph from current visual geometry to target
+    // (height still stays locked whenever plan.animateHeight is false).
     card.style.transition = "none";
-    const size = measureTargetSize(card, opts);
-    // Calculate the target position while the card has its final size. This
-    // matters for figure cards because their title anchor is at the bottom
-    // of the image and its offset changes with the card height.
-    const toPosition = positionCard(card, liveTarget, size, opts, false);
-
-    // Restore the current rendered geometry, commit it, then transition to
-    // the already-calculated target size and position in one frame.
-    card.style.left = `${fromLeft}px`;
-    card.style.top = `${fromTop}px`;
-    card.style.width = `${fromWidth}px`;
-    card.style.height = `${fromHeight}px`;
+    syncCardAppearance(card, staging.shell);
+    adoptStagingContent(card, staging.inner);
+    card.style.left = `${fromRect.left}px`;
+    card.style.top = `${fromRect.top}px`;
+    card.style.width = plan.animateWidth
+      ? `${fromRect.width}px`
+      : `${size.width}px`;
+    card.style.height = plan.animateHeight
+      ? `${fromRect.height}px`
+      : `${size.height}px`;
     void card.offsetWidth;
-    card.style.transition = originalTransition;
+    card.style.transition = plan.transition;
     card.style.width = `${size.width}px`;
     card.style.height = `${size.height}px`;
     card.style.left = `${toPosition.left}px`;
@@ -360,24 +483,17 @@ export async function showCard(
     return;
   }
 
+  card.style.transition = "none";
   card.style.display = "block";
   card.style.opacity = "0";
-  prepareRenderWidth(card, opts);
-  try {
-    await render(getCardInner(card));
-  } catch (error) {
-    card.style.transition = originalTransition;
-    throw error;
-  }
-  if (showSequence !== _showSequence) {
-    card.style.transition = originalTransition;
-    return;
-  }
-  const size = measureTargetSize(card, opts);
+  syncCardAppearance(card, staging.shell);
+  adoptStagingContent(card, staging.inner);
+  card.style.width = `${size.width}px`;
   card.style.height = `${size.height}px`;
-  positionCard(card, liveTarget, size, opts, true);
+  card.style.left = `${toPosition.left}px`;
+  card.style.top = `${toPosition.top}px`;
   void card.offsetWidth;
-  card.style.transition = originalTransition;
+  card.style.transition = baseTransition;
   card.style.opacity = "1";
 }
 

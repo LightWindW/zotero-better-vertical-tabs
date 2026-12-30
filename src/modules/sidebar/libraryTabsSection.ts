@@ -130,6 +130,7 @@ function createLibraryRow(doc: Document, tabId: string): HTMLElement {
   const row = createEl(doc, "div", LIBRARY_BTN_CLASS);
   row.dataset.tabId = tabId;
   row.setAttribute("role", "button");
+  row.appendChild(createEl(doc, "div", "vt-row-surface"));
   row.appendChild(createEl(doc, "span", LIBRARY_ICON_CLASS));
   row.appendChild(createEl(doc, "span", LIBRARY_TITLE_CLASS));
   const closeBtn = createEl(doc, "div", LIBRARY_CLOSE_CLASS);
@@ -348,10 +349,7 @@ export function syncLibraryTabsSection(doc: Document): void {
       .item(index);
     if (currentRow !== row) list.insertBefore(row, currentRow ?? null);
     if (created && animateNewRows) {
-      row.classList.remove(
-        LIBRARY_ENTERING_CLASS,
-        LIBRARY_ENTERING_FADE_CLASS,
-      );
+      row.classList.remove(LIBRARY_ENTERING_CLASS, LIBRARY_ENTERING_FADE_CLASS);
       // Full expansion animates the library section's height so everything
       // below glides; a reserved drop gap only needs the fade-in.
       const enterClass = suppressRowExpand

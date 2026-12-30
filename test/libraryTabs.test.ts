@@ -267,7 +267,9 @@ describe("Zotero 11 library tabs", function () {
           dt(["application/x-better-vertical-tabs", "text/plain"]),
         ),
       );
-      assert.isFalse(isLibraryTabDrag(dt(["zotero/collection"])));
+      // Collection-tree drags ARE library-section drags by design
+      // (LIBRARY_SECTION_COLLECTION_TYPES); external *item* drags are not.
+      assert.isFalse(isLibraryTabDrag(dt(["zotero/item"])));
       assert.isFalse(isLibraryTabDrag(null));
     });
   });

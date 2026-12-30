@@ -149,9 +149,16 @@ function setNativeTabBarElementHidden(
   if (!element) return;
   if (hidden) {
     if (!nativeTabBarDisplayState.has(element)) {
+      const inlineValue = element.style.getPropertyValue("display");
       nativeTabBarDisplayState.set(element, {
-        value: element.style.getPropertyValue("display"),
-        priority: element.style.getPropertyPriority("display"),
+        // Early pre-hide (bootstrap / onMainWindowLoad before VT init) may
+        // already have set display:none before this map tracked the element.
+        // Never save that temporary "none" as the value to restore later.
+        value: inlineValue === "none" ? "" : inlineValue,
+        priority:
+          inlineValue === "none"
+            ? ""
+            : element.style.getPropertyPriority("display"),
       });
     }
     element.style.setProperty("display", "none", "important");

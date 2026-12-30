@@ -8,7 +8,9 @@
  */
 
 import { config } from "../../../package.json";
-import { getContextMenuColors } from "./colorUtils";
+import { getContextMenuColors, isDarkMode } from "./colorUtils";
+import { getHoverTooltipShadow } from "./styles/shadowTokens";
+import { isLayeredShadowEnabled } from "./shadowPref";
 
 const PREF_NAMESPACE = config.prefsPrefix;
 
@@ -70,12 +72,21 @@ function resolveColors(
   kind: NonNullable<PopupStyleOptions["kind"]>,
 ): ResolvedColors {
   const base = getContextMenuColors(doc);
+  // Hover Tooltip and context/dropdown menus ("menu") only switch to the
+  // four-layer stack when the pref `applyLayeredShadow` is enabled (default
+  // off); otherwise they use their original `base.shadow`. Borders always
+  // keep the original tokens, and dialogs always keep their native shadow.
+  const shadow =
+    kind !== "dialog" && isLayeredShadowEnabled()
+      ? getHoverTooltipShadow(isDarkMode(doc))
+      : base.shadow;
+
   // 纯色不透明背景：对话框、reader 页、不支持/用户禁用 backdrop-filter 共用。
   const solid: ResolvedColors = {
     background: base.solidBackground,
     border: base.solidBorder,
     text: base.text,
-    shadow: base.shadow,
+    shadow,
     backdropFilter: "none",
   };
 
@@ -90,7 +101,7 @@ function resolveColors(
     background: base.background,
     border: base.border,
     text: base.text,
-    shadow: base.shadow,
+    shadow,
     backdropFilter: `blur(${kind === "hover" ? "12px" : "20px"})`,
   };
 }

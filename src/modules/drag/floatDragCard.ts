@@ -45,6 +45,7 @@
  */
 
 import { isDarkMode } from "../render/colorUtils";
+import { isLayeredShadowEnabled } from "../render/shadowPref";
 import {
   setCategoryHandoffRenderHold,
   takeDeferredRender,
@@ -776,6 +777,9 @@ function buildDecorativeClone(
   card
     .querySelectorAll(".vertical-tabs-item-close")
     .forEach((el: Element) => el.remove());
+  card
+    .querySelectorAll(".vt-row-surface")
+    .forEach((el: Element) => el.remove());
 
   const propsToCopy = [
     "font-family",
@@ -867,6 +871,7 @@ function buildDecorativeClone(
     "vt-sidebar-row-hover",
   );
   card.classList.add("vt-drag-float-card");
+  if (layer > 0) card.classList.add("vt-drag-float-stack");
   if (isCollapsedStripDrag(doc)) card.classList.add("vt-float-strip-card");
   card.style.boxSizing = "border-box";
   card.style.margin = "0";
@@ -1041,6 +1046,7 @@ function prepareOriginalRowCard(
     "vt-drag-source-collapsed",
     "vt-library-source-collapsed",
     "vt-sidebar-row-hover",
+    "vt-drag-float-stack",
   );
   sourceRow.style.removeProperty("--vt-drop-shift-y");
   sourceRow.style.removeProperty("--vt-ripple-delay");
@@ -1189,6 +1195,10 @@ function createCategoryDragItemsSkirt(
     "transition: none",
     "opacity: 1",
     "outline: none",
+    // With the new four-layer shadow enabled, the skirt paints no shadow of its
+    // own (the header's four-layer shadow falls onto it without a seam). With
+    // the pref off, keep legacy behaviour (skirt copies the header shadow).
+    ...(isLayeredShadowEnabled() ? ["box-shadow: none"] : []),
   ].join("; ");
 
   // Move real items into the skirt BEFORE startCategoryDragSource collapses
@@ -1220,7 +1230,7 @@ function createCategoryDragItemsSkirt(
     startTimeMs: nowMs,
     durationMs: CATEGORY_SKIRT_COLLAPSE_MS,
   };
-  stepCategorySkirt(card, nowMs, card.surfaceAlpha);
+  stepCategorySkirt(card, nowMs);
 
   // Rotate chevron from down (90deg) to right (0deg) as the items fold up.
   // Inline transition overrides .vt-drag-float-category's `transition: none`.
@@ -1238,7 +1248,7 @@ function createCategoryDragItemsSkirt(
 function stepCategorySkirt(
   card: FloatCardLayer,
   nowMs: number,
-  surfaceAlpha: number,
+  surfaceAlpha = card.surfaceAlpha,
 ): void {
   const skirt = card.categorySkirt;
   if (!skirt) return;
@@ -1259,7 +1269,9 @@ function stepCategorySkirt(
   skirt.panel.style.height = `${round2(h)}px`;
   skirt.panel.style.backgroundColor =
     card.surface?.backgroundColor || skirt.bgColor;
-  if (card.surface) {
+  if (isLayeredShadowEnabled()) {
+    skirt.panel.style.boxShadow = "none";
+  } else if (card.surface) {
     skirt.panel.style.boxShadow = scaleBoxShadowAlpha(
       card.surface.boxShadow,
       surfaceAlpha,
@@ -1883,7 +1895,11 @@ export function startFloatDrag(
       c.el.style.transform = `translate3d(${round2(x)}px, ${round2(y)}px, 0) scale(${round3(target.scale)})`;
       applyCardSurfaceAlpha(c, c.layer > 0 || reducedMotion ? 1 : surfaceAlpha);
       if (c.categorySkirt) {
-        stepCategorySkirt(c, now, surfaceAlpha);
+        stepCategorySkirt(
+          c,
+          now,
+          c.layer > 0 || reducedMotion ? 1 : surfaceAlpha,
+        );
       }
     }
   };
@@ -2078,6 +2094,7 @@ function restoreElNaturalInlineStyle(
     "vt-drag-float-card",
     "vt-drag-float-category",
     "vt-float-strip-card",
+    "vt-drag-float-stack",
   );
   el.style.cssText = c.savedCssText;
   if (c.savedDraggable !== null) {
@@ -2094,6 +2111,7 @@ function restoreElNaturalInlineStyle(
         cls !== "vt-drag-float-card" &&
         cls !== "vt-drag-float-category" &&
         cls !== "vt-float-strip-card" &&
+        cls !== "vt-drag-float-stack" &&
         cls !== "dragging" &&
         cls !== "vt-drag-source-collapsed" &&
         cls !== "vt-library-source-collapsed" &&

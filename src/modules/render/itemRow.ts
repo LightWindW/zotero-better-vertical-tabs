@@ -284,6 +284,12 @@ export function createItemElement(
   row.dataset.tabType = pdf.type;
   if (categoryId) row.dataset.categoryId = categoryId;
 
+  // Visual card layer: carries background/border-radius/shadow inset from the
+  // outer Hit Area box (non-interactive, never intercepts events).
+  const surface = createEl(doc, "div");
+  surface.className = "vt-row-surface";
+  row.appendChild(surface);
+
   // Multi-select overlay + restored selection state (freshly created rows
   // commit the visible overlay without playing the fade).
   const selectionOverlay = createEl(doc, "div");

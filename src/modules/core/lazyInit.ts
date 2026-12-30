@@ -12,6 +12,8 @@ import {
   teardownCategoryManagerForClose,
 } from "../track/categoryManager";
 import { destroyHoverCard, initHoverCard } from "../ui/hoverCard";
+import { getPopupColors } from "../render/popupStyleUtils";
+import { syncLayeredShadowClass } from "../render/shadowPref";
 import {
   destroyCategoryHoverCard,
   initCategoryHoverCard,
@@ -130,6 +132,7 @@ let _autoExpandEmbeddedObserverID: symbol | null = null;
 let _expandCollapseAnimationObserverID: symbol | null = null;
 let _compactStripObserverID: symbol | null = null;
 let _nativeTabBarHiddenObserverID: symbol | null = null;
+let _layeredShadowObserverID: symbol | null = null;
 
 interface WindowState {
   initialized: boolean;
@@ -167,6 +170,11 @@ export async function initVerticalTabs(
     true,
   ) as boolean;
   const visible = enabled;
+
+  // Apply native tab bar visibility BEFORE the async tab/PDF/category awaits
+  // below — otherwise a hot reload leaves the native strip visible for the
+  // whole async init window (onShutdown had restored it).
+  applyNativeTabBarVisibility(win.document);
 
   // Track and scan THIS window first so per-window category restoration can
   // match saved layouts by their overlap with this window's open tabs.
@@ -353,6 +361,26 @@ export async function initVerticalTabs(
       true,
     );
   }
+  if (!_layeredShadowObserverID) {
+    _layeredShadowObserverID = Zotero.Prefs.registerObserver(
+      `${PREF_NAMESPACE}.verticalTabs.applyLayeredShadow`,
+      () => {
+        for (const w of Zotero.getMainWindows()) {
+          const doc = w.document;
+          syncLayeredShadowClass(doc);
+          // Refresh an already-visible hover card immediately; drag cards and
+          // newly opened menus/tooltips read the new shadow on next paint/open.
+          const card = doc.getElementById(
+            "vertical-tabs-hover-card",
+          ) as HTMLElement | null;
+          if (card) {
+            card.style.boxShadow = getPopupColors(doc, "hover").shadow;
+          }
+        }
+      },
+      true,
+    );
+  }
 
   // Scan existing tabs (immediate attempt — clears and re-scans)
   await refreshOpenedPDFs(win.document);
@@ -417,9 +445,8 @@ export async function initVerticalTabs(
   // handler runs last within the same tick.
   initNewCategoryDrop(win.document);
 
-  // Restore the native tab bar visibility from prefs and create the always
-  // visible upper library-tabs section (mirrors all Zotero 11 library tabs).
-  applyNativeTabBarVisibility(win.document);
+  // Create the always visible upper library-tabs section (mirrors all Zotero
+  // 11 library tabs); native tab bar visibility was already applied above.
   initLibraryTabsSection(win.document);
   initLibraryTabDrop(win.document);
   initCrossWindowDrag(win.document);
@@ -562,6 +589,10 @@ function cleanupGlobalResourcesIfLastWindow(win: Window): void {
     if (_nativeTabBarHiddenObserverID) {
       Zotero.Prefs.unregisterObserver(_nativeTabBarHiddenObserverID);
       _nativeTabBarHiddenObserverID = null;
+    }
+    if (_layeredShadowObserverID) {
+      Zotero.Prefs.unregisterObserver(_layeredShadowObserverID);
+      _layeredShadowObserverID = null;
     }
   }
 }

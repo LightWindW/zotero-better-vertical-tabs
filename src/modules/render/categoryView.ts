@@ -176,6 +176,9 @@ export function createCategoryElement(
   const header = createEl(doc, "div");
   header.className = "vertical-tabs-category-header";
   header.draggable = true;
+  const headerSurface = createEl(doc, "div");
+  headerSurface.className = "vt-row-surface";
+  header.appendChild(headerSurface);
 
   // ── Category drag reorder ──
   header.addEventListener("dragstart", (e: DragEvent) => {

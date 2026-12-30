@@ -6,8 +6,8 @@
         {
           "type": "paragraph",
           "zh": "1. 适配**Zotero 11 文献库作为标签打开**新功能.",
-          "en": "2. Support for Zotero's new feature of opening libraries as tabs.",
-          "es": "2. Compatibilidad con la nueva función de Zotero de abrir bibliotecas como pestañas."
+          "en": "1. Support for Zotero's new feature of opening libraries as tabs.",
+          "es": "1. Compatibilidad con la nueva función de Zotero de abrir bibliotecas como pestañas."
         },
         {
           "type": "bullet",
@@ -24,8 +24,8 @@
         {
           "type": "paragraph",
           "zh": "2. 适配**Zotero 11 多窗口模式**，新增**重启Zotero时恢复手动关闭窗口**功能。",
-          "en": "1. Added **Zotero 11 multi-window mode** support and a new **Restore manually closed windows when restarting Zotero** feature.",
-          "es": "1. Añadido el **modo de múltiples ventanas de Zotero 11** y una nueva función para **restaurar las ventanas cerradas manualmente al reiniciar Zotero**."
+          "en": "2. Added **Zotero 11 multi-window mode** support and a new **Restore manually closed windows when restarting Zotero** feature.",
+          "es": "2. Añadido el **modo de múltiples ventanas de Zotero 11** y una nueva función para **restaurar las ventanas cerradas manualmente al reiniciar Zotero**."
         },
         {
           "type": "bullet",
@@ -56,6 +56,12 @@
           "zh": "3. 全新的垂直侧边栏**拖拽体验**。拖拽体验更直观，更丝滑，更流畅。",
           "en": "3. A brand-new **drag-and-drop experience** for the vertical sidebar — more intuitive, smoother, and more fluid.",
           "es": "3. Una experiencia de **arrastrar y soltar** completamente nueva en la barra lateral vertical: más intuitiva, fluida y ágil."
+        },
+        {
+          "type": "paragraph",
+          "zh": "4.首选项新增应用新阴影效果，默认关闭，可自行打开。",
+          "en": "4. Added an option in Preferences to apply the new shadow effects. It is off by default and can be enabled manually.",
+          "es": "4. Añadida la opción de aplicar los nuevos efectos de sombra en Preferencias. Está desactivada de forma predeterminada y puedes activarla manualmente."
         }
       ]
     },

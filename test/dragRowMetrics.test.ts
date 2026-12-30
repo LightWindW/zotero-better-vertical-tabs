@@ -217,10 +217,10 @@ describe("drag preview metrics", function () {
       setDraggedRowHeight(doc, null);
       assert.equal(getPlaceholderHeight(doc, items), 51);
 
-      // 3. Empty container → baseline + both margins (8).
+      // 3. Empty container → baseline + zero row margins (rows use margin:0).
       const empty = fakeItems([]);
       assert.equal(getDefaultRowHeight(doc, empty), 36);
-      assert.equal(getPlaceholderHeight(doc, empty), 44);
+      assert.equal(getPlaceholderHeight(doc, empty), 36);
     });
 
     it("includes the collapsed inter-row gap for the drag's OWN container too", function () {

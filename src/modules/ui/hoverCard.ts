@@ -29,7 +29,6 @@ import {
   hideCard,
   hideCardNow,
   isCardShown,
-  moveCardToTarget,
   setCardTarget,
   showCard,
 } from "./hoverCardShell";
@@ -328,15 +327,12 @@ interface SidebarHoverLockInfo {
   categoryId?: string;
 }
 const _sidebarHoverLocks = new WeakMap<Document, SidebarHoverLockInfo>();
-const SIDEBAR_TOP_ZONE_SELECTOR =
-  ".vertical-tabs-header, .vertical-tabs-home-block";
+const SIDEBAR_ROW_SELECTOR = ".vertical-tabs-item[data-item-id]";
 
 /**
  * A collapsed category keeps its item nodes in the DOM so it can expand
- * without rebuilding the rows.  Their layout rectangles can therefore still
- * overlap the next category header even though the `.vertical-tabs-items`
- * container clips them.  Such rows must never participate in document-level
- * coordinate fallback hit testing.
+ * without rebuilding the rows. Guard against ever activating one of its
+ * non-pointer-visible rows even if an ancestor layout briefly overlaps.
  */
 function isSidebarRowPointerVisible(row: HTMLElement): boolean {
   const category = row.closest(".vertical-tabs-category") as HTMLElement | null;
@@ -344,63 +340,6 @@ function isSidebarRowPointerVisible(row: HTMLElement): boolean {
     !category?.classList.contains("collapsed") ||
     category.classList.contains("vt-category-preview")
   );
-}
-
-function getSidebarCategoryHeaderAtPoint(
-  sidebar: HTMLElement,
-  clientX: number,
-  clientY: number,
-): HTMLElement | null {
-  const headers = sidebar.querySelectorAll<HTMLElement>(
-    ".vertical-tabs-category-header",
-  );
-  for (const header of Array.from(headers) as HTMLElement[]) {
-    const rect = header.getBoundingClientRect();
-    if (
-      clientX >= rect.left &&
-      clientX <= rect.right &&
-      clientY >= rect.top &&
-      clientY <= rect.bottom
-    ) {
-      return header;
-    }
-  }
-  return null;
-}
-
-/**
- * The item hover/click handlers have a coordinate-based fallback for gaps
- * between rows.  Do not let that fallback treat the fixed controls at the top
- * of the sidebar as a row when the list has been scrolled underneath them.
- * Check both the actual hit target and the rendered rectangles so this still
- * works while an old row is temporarily painted over the controls.
- */
-function isPointOverSidebarTopZone(
-  doc: Document,
-  clientX: number,
-  clientY: number,
-): boolean {
-  const sidebar = doc.getElementById(SIDEBAR_ID);
-  if (!sidebar) return false;
-
-  const hit = doc.elementFromPoint(clientX, clientY) as Element | null;
-  if (hit?.closest?.(SIDEBAR_TOP_ZONE_SELECTOR)) return true;
-
-  const zones = sidebar.querySelectorAll<HTMLElement>(
-    SIDEBAR_TOP_ZONE_SELECTOR,
-  );
-  for (const zone of Array.from(zones) as HTMLElement[]) {
-    const rect = zone.getBoundingClientRect();
-    if (
-      clientX >= rect.left &&
-      clientX <= rect.right &&
-      clientY >= rect.top &&
-      clientY <= rect.bottom
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function activateSidebarHoverRow(
@@ -454,53 +393,18 @@ function handleSidebarItemMouseMove(event: MouseEvent): void {
     return;
   }
 
-  const rowSelector = ".vertical-tabs-item[data-item-id]";
-
-  // Cheap path: the pointer is on an item row — the common case, mousemove
-  // fires continuously on it. The event target already IS that row (or one of
-  // its descendants), so a single closest() walk resolves it: no
-  // elementFromPoint, no querySelectorAll over the whole sidebar and no
-  // per-row rect reads. The selector guarantees the `data-item-id` attribute;
-  // `data-tab-id` stays optional exactly as in the coordinate fallback below.
-  const hitRow = target.closest(rowSelector) as HTMLElement | null;
-  if (hitRow) {
-    if (!isSidebarRowPointerVisible(hitRow)) {
-      clearSidebarHoverRow(doc, true);
-      return;
-    }
-    sidebar.classList.remove("vt-sidebar-row-band-hover");
-    activateSidebarHoverRow(doc, hitRow, event.clientY);
-    return;
-  }
-
-  // Coordinate fallback for the areas that are NOT a row (gaps between rows,
-  // container padding, the fixed controls at the top). Only this rare path
-  // needs hit testing and layout reads.
-  if (isPointOverSidebarTopZone(doc, event.clientX, event.clientY)) {
+  // Strict 1:1 binding: row Hit Areas touch with gap:0 (margin:0, zero
+  // container padding between rows), so every pointer position belongs to
+  // the exact row `event.target.closest(...)` resolves — never a guessed row
+  // in a dead margin band. Highlight (.vt-sidebar-row-hover), Tooltip and
+  // native row click therefore always refer to the SAME row.
+  const hitRow = target.closest(SIDEBAR_ROW_SELECTOR) as HTMLElement | null;
+  if (!hitRow || !isSidebarRowPointerVisible(hitRow)) {
     clearSidebarHoverRow(doc, true);
     return;
   }
-
-  const sidebarRect = sidebar.getBoundingClientRect();
-  if (event.clientX < sidebarRect.left || event.clientX > sidebarRect.right) {
-    clearSidebarHoverRow(doc, true);
-    return;
-  }
-
-  const rows = Array.from(sidebar.querySelectorAll(rowSelector)).filter(
-    (candidate) => isSidebarRowPointerVisible(candidate as HTMLElement),
-  ) as HTMLElement[];
-  const row = rows.find((candidate) => {
-    const rect = candidate.getBoundingClientRect();
-    return event.clientY >= rect.top && event.clientY <= rect.bottom;
-  });
-  if (!row) {
-    clearSidebarHoverRow(doc, true);
-    return;
-  }
-
-  sidebar.classList.add("vt-sidebar-row-band-hover");
-  activateSidebarHoverRow(doc, row, event.clientY);
+  sidebar.classList.remove("vt-sidebar-row-band-hover");
+  activateSidebarHoverRow(doc, hitRow, event.clientY);
 }
 
 function handleSidebarHoverClick(event: MouseEvent): void {
@@ -512,9 +416,7 @@ function handleSidebarHoverClick(event: MouseEvent): void {
     "#vertical-tabs-item-menu, #vertical-tabs-context-menu",
   ) as HTMLElement | null;
   if (openMenu) {
-    const menuAction = target?.closest(
-      "[data-vt-context-menu-action]",
-    );
+    const menuAction = target?.closest("[data-vt-context-menu-action]");
     // Clicking an enabled menu item (which closes or acts on the menu)
     // releases the lock; clicking disabled items, padding or separators
     // inside an open menu keeps it.
@@ -584,97 +486,15 @@ function handleSidebarItemClick(event: MouseEvent): void {
   const sidebar = doc.getElementById(SIDEBAR_ID);
   const target = event.target as Element | null;
   if (!sidebar || !target || !sidebar.contains(target)) return;
-  if (isPointOverSidebarTopZone(doc, event.clientX, event.clientY)) {
-    // Normally the opaque top layer is the event target, so native controls
-    // (library, search, more) continue to receive their own click handlers.
-    // If a scrolled row is still reported as the target, stop it here so the
-    // row cannot be activated through the controls above it.
-    if (
-      target.closest(".vertical-tabs-item") &&
-      !target.closest(SIDEBAR_TOP_ZONE_SELECTOR)
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    return;
-  }
-  const pointHeader = getSidebarCategoryHeaderAtPoint(
-    sidebar as HTMLElement,
-    event.clientX,
-    event.clientY,
-  );
-  if (pointHeader && !target.closest(".vertical-tabs-category-header")) {
-    // A clipped row from a collapsed category can occasionally be reported
-    // as the target while the pointer is over the next category's header.
-    // Forward the action to that header so the user's intended category is
-    // toggled, then suppress the stale row event.
+  const targetRow = target.closest(SIDEBAR_ROW_SELECTOR) as HTMLElement | null;
+  if (targetRow && !isSidebarRowPointerVisible(targetRow)) {
+    // Never let a click activate a hidden/clipped row of a collapsed category.
     event.preventDefault();
     event.stopPropagation();
-    pointHeader.dispatchEvent(
-      new MouseEvent("click", {
-        bubbles: true,
-        cancelable: true,
-        view: doc.defaultView,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      }),
-    );
-    return;
   }
-  // Let a category header's own click handler toggle that category.  The
-  // coordinate fallback below is only for blank gaps, never for a real
-  // header target.
-  if (target.closest(".vertical-tabs-category-header")) return;
-
-  const targetRow = target.closest(
-    ".vertical-tabs-item[data-item-id]",
-  ) as HTMLElement | null;
-  if (targetRow) {
-    if (!isSidebarRowPointerVisible(targetRow)) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    return;
-  }
-  const rect = sidebar.getBoundingClientRect();
-  if (
-    event.clientX < rect.left ||
-    event.clientX > rect.right ||
-    event.clientY < rect.top ||
-    event.clientY > rect.bottom
-  ) {
-    return;
-  }
-  const row = Array.from(
-    sidebar.querySelectorAll(".vertical-tabs-item[data-item-id]"),
-  )
-    .filter((candidate) => isSidebarRowPointerVisible(candidate as HTMLElement))
-    .find((candidate) => {
-      const rowRect = (candidate as HTMLElement).getBoundingClientRect();
-      return event.clientY >= rowRect.top && event.clientY <= rowRect.bottom;
-    }) as HTMLElement | undefined;
-  if (!row) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const forwarded = doc.createEvent("MouseEvents");
-  forwarded.initMouseEvent(
-    "click",
-    true,
-    true,
-    doc.defaultView,
-    event.detail,
-    event.screenX,
-    event.screenY,
-    event.clientX,
-    event.clientY,
-    event.ctrlKey,
-    event.altKey,
-    event.shiftKey,
-    event.metaKey,
-    event.button,
-    null,
-  );
-  row.dispatchEvent(forwarded);
+  // Clicks on real rows/headers/library buttons are handled natively by their
+  // own element listeners — never synthesize/forward a click to a row guessed
+  // by coordinates (keeps click target identical to highlight & Tooltip).
 }
 
 function showHoverCard(
@@ -692,12 +512,9 @@ function showHoverCard(
     titleSelector: "[data-vt-item-title]",
   } as const;
 
-  // Reposition synchronously on every hover. The content renderer may wait
-  // for a preview image, but the shell must follow the pointer immediately.
-  if (isCardShown(doc)) {
-    moveCardToTarget(doc, target, cardOptions);
-  }
-
+  // showCard() immediately glides to the new target with height locked and
+  // swaps in the synchronously built text in the same frame, then finishes
+  // offscreen with the async figure (equal height stays a pure move).
   const doShow = async () => {
     if (_currentItemId !== itemId || _renderToken !== renderToken) return;
     try {

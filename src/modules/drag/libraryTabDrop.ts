@@ -58,9 +58,10 @@ import {
 const COLLECTION_TYPE = "zotero/collection";
 const SEARCH_TYPE = "zotero/search";
 const SHIFT_CLASS = "vt-drop-preview-shift";
-/** Fallback flex row margin (each row has 4px top + 4px bottom, never collapsed). */
-const DEFAULT_ROW_MARGIN_PX = 4;
-const DEFAULT_ROW_HEIGHT_PX = 36;
+/** Fallback flex row margin (rows use margin:0 so Hit Areas touch gaplessly). */
+const DEFAULT_ROW_MARGIN_PX = 0;
+/** Fallback outer Hit Area height of a library row (44px incl. visual inset). */
+const DEFAULT_ROW_HEIGHT_PX = 44;
 const INDICATOR_FADE_MS = 160;
 const SPACER_FADE_MS = 220;
 const SPACER_CLASS = "vt-library-drop-spacer";

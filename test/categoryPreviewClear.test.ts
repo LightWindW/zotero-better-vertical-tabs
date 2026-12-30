@@ -58,9 +58,9 @@ function fakeStyle() {
 
 const NATURAL_HEIGHT = 100;
 // Empty container: preview = natural height + one placeholder slot.
-// The placeholder falls back to the tab-height baseline (36) + both collapsed
-// margins (8) = 44, so 100 + 44 = 144.
-const PREVIEW_HEIGHT = 144;
+// Rows have margin:0 / container padding:0, so the placeholder for an empty
+// container is just the tab-height baseline (36): 100 + 36 = 136.
+const PREVIEW_HEIGHT = 136;
 
 function fakeItems(): any {
   const items: any = {
@@ -230,11 +230,11 @@ describe("category preview release", function () {
 
     applyCategoryPreview(doc, wrapper);
 
-    // Placeholder for an empty container = baseline 36 + both margins 8 = 44.
+    // Placeholder for an empty container = baseline 36 (row margins are 0).
     // The FIRST height written must be 0 (the collapsed resting height), so the
     // CSS transition plays from closed to open instead of popping open.
     assert.equal(items.style.__writes[0], "0px");
-    assert.equal(items.style.height, `${165 + 44}px`);
+    assert.equal(items.style.height, `${165 + 36}px`);
   });
 
   it("folds a COLLAPSED category back to 0 on release", function () {

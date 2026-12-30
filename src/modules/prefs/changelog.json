@@ -23,6 +23,12 @@
           "es": "Se ha añadido «Añadir a una nueva ventana» a los menús contextuales de pestañas, pestañas de biblioteca y categorías, y ahora puedes arrastrar pestañas, pestañas de biblioteca y categorías completas entre ventanas."
         },
         {
+          "type": "new",
+          "zh": "首选项新增应用新阴影效果，默认关闭，可自行打开。",
+          "en": "Added an \"Apply new shadow effects\" option in Preferences; it is off by default and can be enabled manually.",
+          "es": "Se ha añadido la opción «Aplicar nuevos efectos de sombra» en Preferencias; está desactivada de forma predeterminada y puede activarse manualmente."
+        },
+        {
           "type": "optimize",
           "zh": "全新的垂直侧边栏拖拽体验：拖拽更直观、顺滑、流畅。",
           "en": "A completely redesigned drag-and-drop experience for the vertical sidebar: dragging is now more intuitive, smooth and fluid.",
@@ -39,6 +45,12 @@
           "zh": "默认隐藏原生标签栏：可在首选项中重新显示原生标签栏。",
           "en": "The native tab bar is now hidden by default; you can show it again in Preferences.",
           "es": "La barra de pestañas nativa ahora está oculta de forma predeterminada; puedes volver a mostrarla en Preferencias."
+        },
+        {
+          "type": "optimize",
+          "zh": "标签之间视觉留白区域能触发hover",
+          "en": "The visual gap between tabs now triggers hover.",
+          "es": "El espacio visual entre pestañas ahora también activa el hover."
         }
       ]
     },

@@ -1,7 +1,7 @@
 {
   "2. 适配**Zotero 11 多窗口模式**，新增**重启Zotero时恢复手动关闭窗口**功能。": {
-    "en": "1. Added **Zotero 11 multi-window mode** support and a new **Restore manually closed windows when restarting Zotero** feature.",
-    "es": "1. Añadido el **modo de múltiples ventanas de Zotero 11** y una nueva función para **restaurar las ventanas cerradas manualmente al reiniciar Zotero**."
+    "en": "2. Added **Zotero 11 multi-window mode** support and a new **Restore manually closed windows when restarting Zotero** feature.",
+    "es": "2. Añadido el **modo de múltiples ventanas de Zotero 11** y una nueva función para **restaurar las ventanas cerradas manualmente al reiniciar Zotero**."
   },
   "Zotero 11引入了多窗口模式，可以在不同窗口阅读和管理文献。不过Zotero判定按×关闭的窗口不参与下次启动恢复，这样很容易丢失已经打开的标签，因为关闭Zotero的习惯就是按×关闭。": {
     "en": "Zotero 11 introduced multi-window mode, letting you read and manage items across different windows. However, windows closed with the × button are not restored on the next launch, which makes it easy to lose open tabs since closing Zotero with × is the usual habit.",
@@ -20,8 +20,8 @@
     "es": "Las pestañas, pestañas de biblioteca y categorías completas se pueden arrastrar entre ventanas."
   },
   "1. 适配**Zotero 11 文献库作为标签打开**新功能.": {
-    "en": "2. Support for Zotero's new feature of opening libraries as tabs.",
-    "es": "2. Compatibilidad con la nueva función de Zotero de abrir bibliotecas como pestañas."
+    "en": "1. Support for Zotero's new feature of opening libraries as tabs.",
+    "es": "1. Compatibilidad con la nueva función de Zotero de abrir bibliotecas como pestañas."
   },
   "现在垂直侧边栏分为上下两个区域：“文献库标签区”和“普通标签区”。将某个文献分类文件夹拖到上方的“文献库标签区”或者右键“在新标签页中打开”即可创建新文献库标签。": {
     "en": "The vertical sidebar is now divided into two areas: the “Library Tabs” area and the “Normal Tabs” area. Drag a collection folder to the “Library Tabs” area at the top, or right-click and choose “Open in New Tab”, to create a new library tab.",
@@ -34,6 +34,10 @@
   "3. 全新的垂直侧边栏**拖拽体验**。拖拽体验更直观，更丝滑，更流畅。": {
     "en": "3. A brand-new **drag-and-drop experience** for the vertical sidebar — more intuitive, smoother, and more fluid.",
     "es": "3. Una experiencia de **arrastrar y soltar** completamente nueva en la barra lateral vertical: más intuitiva, fluida y ágil."
+  },
+  "4.首选项新增应用新阴影效果，默认关闭，可自行打开。": {
+    "en": "4. Added an option in Preferences to apply the new shadow effects. It is off by default and can be enabled manually.",
+    "es": "4. Añadida la opción de aplicar los nuevos efectos de sombra en Preferencias. Está desactivada de forma predeterminada y puedes activarla manualmente."
   },
   "1. 新增**多设备标签同步**功能，可在插件首选项 → 跨设备同步中开启。开启后，多个设备间的标签、分类与已保存的分类均可保持同步。": {
     "en": "1. Added **cross-device tab synchronization**. Enable it under Preferences → Cross-device sync. Once enabled, tabs, categories, and saved categories stay in sync across devices.",

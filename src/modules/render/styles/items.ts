@@ -115,7 +115,9 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
       flex-direction: row;
       align-items: center;
       gap: 8px;
-      padding: 4px 12px 4px 9px;
+      /* Item rows now keep content at 13px inside their margin:0 Hit Area box;
+         matching it keeps the icon stationary when the row lifts into a card. */
+      padding: 4px 16px 4px 13px;
       border-radius: 7px;
       overflow: hidden;
       pointer-events: none;
@@ -133,6 +135,10 @@ export const itemsStyles = `    #${SIDEBAR_ID} .vertical-tabs-item.vt-selected .
          variable (not inline background-color) so removing inline
          background-color at surface-alpha >= 1 still keeps the color. */
       background-color: var(--vt-float-card-bg, var(--material-background, #fff));
+      /* Legacy shadow is the default (pref applyLayeredShadow off); the
+         four-layer progressive stack in shadowTokens.ts only overrides it
+         when :root carries .vt-layered-shadow. Keep overflow:hidden here so
+         children stay clipped during cross-window width morphs. */
       box-shadow: 0 14px 32px rgba(0, 0, 0, 0.24), 0 2px 8px rgba(0, 0, 0, 0.12);
       outline: 1px solid rgba(0, 0, 0, 0.08);
       /* Position is rAF-driven; entrance/exit ease-out fades animate ONLY the

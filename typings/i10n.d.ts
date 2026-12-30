@@ -32,6 +32,7 @@ export type FluentMessageId =
   | 'pref-version-update-manual'
   | 'pref-version-updated'
   | 'pref-vertical-tabs-apply-expand-collapse-animation'
+  | 'pref-vertical-tabs-apply-layered-shadow'
   | 'pref-vertical-tabs-auto-close-days'
   | 'pref-vertical-tabs-auto-close-days-label'
   | 'pref-vertical-tabs-auto-close-enabled'

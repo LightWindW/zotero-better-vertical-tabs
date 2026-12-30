@@ -4,11 +4,9 @@ import { SIDEBAR_ID } from "./tokens";
 export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::before {
       content: "";
       position: absolute;
-      /* Center the 26px highlight bar on the 36px-tall header: (36-26)/2.
-         The collapsed wrapper below the header keeps a few px of items
-         padding residue, so centering must target the header, not the
-         wrapper. */
-      top: 6px;
+      /* Center the 26px highlight bar on the 40px Hit Area header: (40-26)/2.
+         Centering targets the header, not the collapsed items wrapper. */
+      top: 7px;
       left: 0;
       width: 100%;
       height: 26px;
@@ -199,7 +197,9 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
     }
 
     #${SIDEBAR_ID} .vertical-tabs-items {
-      padding: 2px 0;
+      /* No container padding band between header and first row / last row and
+         next header — Hit Areas touch with gap:0. */
+      padding: 0;
       box-sizing: border-box;
       overflow: hidden;
       opacity: 1;
@@ -243,9 +243,14 @@ export const categoriesStyles = `    #${SIDEBAR_ID} .vertical-tabs-category::bef
       display: flex;
       flex-direction: row;
       align-items: center;
-      min-height: var(--vt-item-min-height, 36px);
-      margin: 4px;
-      padding: 4px 12px 4px 9px;
+      /* Outer box is the Hit Area (margin:0, seamless with neighbours). It is
+         4px taller than the visual card so .vt-row-surface (2px top/bottom
+         inset) keeps the exact preferred visual card height and 4px visual
+         gap; horizontal padding (13+4=17px icon left, 16px right inset)
+         keeps icon position unchanged. */
+      min-height: calc(var(--vt-item-min-height, 36px) + 4px);
+      margin: 0;
+      padding: 4px 16px 4px 13px;
       cursor: default;
       gap: 8px;
       position: relative;

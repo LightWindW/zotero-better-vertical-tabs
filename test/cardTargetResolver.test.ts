@@ -38,12 +38,17 @@ const LAYOUT = { width: 280, height: 47, left: 12, top: 120 };
 function fakeDoc(replacements: Record<string, any>): any {
   return {
     querySelector: (selector: string) => {
-      const match =
-        /^\.vertical-tabs-item\[(data-tab-id|data-item-id)="(.+)"\]$/.exec(
-          selector,
-        );
-      if (!match) return null;
-      return replacements[`${match[1]}:${match[2]}`] ?? null;
+      // Production queries a comma-separated list of item / home-btn selectors.
+      for (const part of selector.split(",")) {
+        const match =
+          /^\s*\.vertical-tabs-(?:item|home-btn)\[(data-tab-id|data-item-id)="(.+)"\]\s*$/.exec(
+            part,
+          );
+        if (match) {
+          return replacements[`${match[1]}:${match[2]}`] ?? null;
+        }
+      }
+      return null;
     },
   };
 }
